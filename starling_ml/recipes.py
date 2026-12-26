@@ -71,7 +71,7 @@ def special_config(task, **options):
             add(config,name,'starling_ml.modules.processing.runtime.ModelMode',dict(model='$ctx:discriminator.instance',requires_grad=enabled),reads=['discriminator.instance'],mutates=['discriminator.instance'])
         # Публичный train.loss остаётся scalar для общего мониторинга.
         add(config,'report_loss','starling_ml.modules.losses.combine.LossMixer',dict(terms=[dict(loss='loss.generator')]),reads=['loss.generator'],creates=['train.loss'])
-        names=['batch','move_input','move_target','unfreeze_d','forward','detach','d_real','d_fake','loss_real','loss_fake','mix_d','optimizer_d','freeze_d','forward','d_generator','loss_generator','optimizer','report_loss']
+        names=['phase','batch','move_input','move_target','unfreeze_d','forward','detach','d_real','d_fake','loss_real','loss_fake','mix_d','optimizer_d','freeze_d','forward','d_generator','loss_generator','optimizer','report_loss']
         config['pipeline'][-1]['while']['body']=[dict(call=n) for n in names]+[dict(when=dict(condition='$ctx:optim.main.did_step',body=[dict(signal='step_completed')]))]
         return config
     raise ValueError(f'Unknown special recipe: {task}')

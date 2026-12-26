@@ -39,9 +39,16 @@ class TensorBoardLogger(Module):
             return
         if signal in self.signals:
             self._write(payload.get("phase"))
-        if signal == "run_end" and self.writer is not None:
-            self.writer.flush()
-            self.writer.close()
+        if signal == "run_end":
+            self.close()
+
+    def close(self):
+        # Закрываем и при исключении в pipeline, когда run_end не наступил.
+        resource = getattr(self, "writer", None)
+        if resource is not None:
+            self.writer = None
+            self.enabled = False
+            resource.close()
 
     def _write(self, phase=None):
         """Логирует только значения, которые уже появились в Context."""

@@ -38,6 +38,8 @@ class PhaseManager(Module):
         self.legacy_validation_index_key = legacy_validation_index
         self.legacy_validation_due_key = legacy_validation_due
         self.completed = False
+        self.pending_step = False
+        self.closing = False
 
         self.context[name] = train
         self.context[index] = 0
@@ -48,118 +50,105 @@ class PhaseManager(Module):
         self.context[legacy_validation_index] = 0
         self.context[legacy_validation_due] = False
 
+    def __call__(self):
+        """В штатном pipeline проверяем фазу до чтения следующего train-батча."""
+        self._check_train()
+
+    def _check_train(self):
+        if self.context[self.due_key]:
+            raise RuntimeError("Валидация не завершена. Проверьте блок phase_completed.")
+
     def reaction(self, signal, source=None, **payload):
-        # Checkpoint мог быть сохранён после завершённого короткого запуска, а
-        # затем загружен в конфиг с большим max_steps. RunManager в этом случае
-        # снова открывает run; PhaseManager должен сделать то же самое.
-        if signal == "run_started" and self.completed:
-            if not self.context[self.run_stop_key] and not self.context[self.finish_requested_key]:
-                self.completed = False
-                self.context[self.name_key] = self.train
-                self.context[self.legacy_phase_key] = self.train
-                self.context[self.due_key] = False
-                self.context[self.legacy_validation_due_key] = False
-                self.context[self.step_key] = 0
-            else:
-                return
-        if self.completed:
-            return
         if signal == "run_started":
-            self._on_run_started()
+            self._start_run()
+        elif self.completed:
+            return
         elif signal == "run_step_end":
-            self._on_run_step_end(payload)
+            self._train_step()
         elif signal in {"phase_completed", "validation_completed"}:
-            phase = payload.get("phase", self.context[self.name_key])
-            if phase == self.validation:
-                self._finish_validation()
+            phase = payload.get("phase", self.validation)
+            if phase != self.validation or not self.context[self.due_key] or self.closing:
+                raise ValueError(f"Нельзя завершить неактивную фазу {phase}")
+            self._finish_validation()
         elif signal == "run_finish_requested":
-            self._on_finish_requested()
+            if not self.pending_step and not self.closing and not self.context[self.due_key]:
+                self._advance()
         elif signal == "phase_batch_completed":
             phase = payload.get("phase", self.context[self.name_key])
             if phase == self.context[self.name_key]:
-                self.context[self.step_key] = self.context[self.step_key] + 1
-                self.signal(
-                    "phase_step_end",
-                    phase=phase,
-                    step=self.context[self.step_key],
-                    cycle=self.context[self.cycle_key],
-                )
+                self._count_step(phase)
 
-    def _on_run_started(self):
+    def _start_run(self):
         if self.context[self.run_stop_key]:
             return
         if self.context[self.finish_requested_key]:
             self._complete_all()
-        elif self.validate_at_start:
+        elif self.validate_at_start and self.context[self.run_step_key] == 0:
             self._start_validation()
         else:
-            self.signal("phase_started", phase=self.train, index=0, cycle=0)
+            self._start_train()
 
-    def _on_run_step_end(self, payload):
-        if self.context[self.run_stop_key] or self.context[self.name_key] != self.train:
-            return
-        run_step = int(payload.get("step", self.context[self.run_step_key]))
-        phase_step = self.context[self.step_key] + 1
-        self.context[self.step_key] = phase_step
+    def _count_step(self, phase):
+        self.context[self.step_key] += 1
         self.signal(
             "phase_step_end",
-            phase=self.train,
-            step=phase_step,
-            run_step=run_step,
+            phase=phase,
+            step=self.context[self.step_key],
             cycle=self.context[self.cycle_key],
+            run_step=self.context[self.run_step_key],
         )
-        self.signal("train_step_end", step=run_step, phase=self.train)
 
-        finishing = bool(self.context[self.finish_requested_key])
-        periodic = self.validate_every > 0 and run_step % self.validate_every == 0
-        if periodic or (finishing and self.validate_at_end):
-            self._start_validation()
-        elif finishing:
+    def _train_step(self):
+        self._check_train()
+        self.pending_step = True
+        self._count_step(self.train)
+        self.signal("train_step_end", step=self.context[self.run_step_key], phase=self.train)
+        # Даём расписаниям и обработчикам шага завершить работу до перехода.
+        self._after_signals(self._advance)
+
+    def _advance(self):
+        step = self.context[self.run_step_key]
+        finishing = self.context[self.finish_requested_key]
+        periodic = self.validate_every > 0 and step % self.validate_every == 0
+        validate = step > 0 and (periodic or (finishing and self.validate_at_end))
+        if not validate and not finishing:
+            self._finalize_step()
+            return
+
+        self.closing = True
+        if self.context[self.step_key]:
             self.signal(
                 "phase_ended",
                 phase=self.train,
                 step=self.context[self.step_key],
                 cycle=self.context[self.cycle_key],
             )
-            self._complete_all()
+        self._after_signals(self._start_validation if validate else self._complete_all)
 
-    def _on_finish_requested(self):
-        if self.context[self.name_key] == self.validation:
-            return
-        if self.validate_at_end and self.context[self.run_step_key] > 0:
-            self._start_validation()
-        else:
-            if self.context[self.run_step_key] > 0 and self.context[self.name_key] == self.train:
-                self.signal(
-                    "phase_ended",
-                    phase=self.train,
-                    step=self.context[self.step_key],
-                    cycle=self.context[self.cycle_key],
-                )
-            self._complete_all()
+    def _set_phase(self, name):
+        self.closing = False
+        self.context[self.name_key] = self.context[self.legacy_phase_key] = name
+        self.context[self.due_key] = self.context[self.legacy_validation_due_key] = (
+            name == self.validation
+        )
+        self.context[self.step_key] = 0
 
     def _start_validation(self):
-        if self.context[self.due_key] or self.context[self.run_stop_key]:
-            return
-        if self.context[self.name_key] == self.train:
-            self.signal(
-                "phase_ended",
-                phase=self.train,
-                step=self.context[self.step_key],
-                cycle=self.context[self.cycle_key],
-            )
-        self.context[self.name_key] = self.validation
-        self.context[self.legacy_phase_key] = self.validation
-        self.context[self.step_key] = 0
-        self.context[self.due_key] = True
-        self.context[self.legacy_validation_due_key] = True
+        # На старте ещё нет обучающего окна, которое нужно завершать.
+        self._set_phase(self.validation)
         index = self.context[self.legacy_validation_index_key] + 1
         self.context[self.index_key] = index
-        self.signal("phase_started", phase=self.validation, index=index, cycle=self.context[self.cycle_key])
-        self.signal("validation_start", step=self.context[self.run_step_key], validation_index=index)
+        self.signal(
+            "phase_started", phase=self.validation, index=index, cycle=self.context[self.cycle_key]
+        )
+        self.signal(
+            "validation_start", step=self.context[self.run_step_key], validation_index=index
+        )
 
     def _finish_validation(self):
+        self.closing = True
         index = self.context[self.index_key]
+        self.context[self.legacy_validation_index_key] = index
         self.signal(
             "phase_ended",
             phase=self.validation,
@@ -168,29 +157,42 @@ class PhaseManager(Module):
             cycle=self.context[self.cycle_key],
         )
         self.signal("validation_end", step=self.context[self.run_step_key], validation_index=index)
-        self.context[self.due_key] = False
-        self.context[self.legacy_validation_due_key] = False
-        self.context[self.legacy_validation_index_key] = index
+        # metrics_ready может породить stop_requested. Читаем решение только после них.
+        self._after_signals(self._after_validation)
+
+    def _after_validation(self):
         if self.context[self.finish_requested_key]:
             self._complete_all()
-            return
+        else:
+            self.context[self.cycle_key] += 1
+            self._start_train()
+            self.signal(
+                "train_resume",
+                step=self.context[self.run_step_key],
+                cycle=self.context[self.cycle_key],
+            )
+            self._after_signals(self._finalize_step)
 
-        cycle = self.context[self.cycle_key] + 1
-        self.context[self.cycle_key] = cycle
-        self.context[self.name_key] = self.train
-        self.context[self.legacy_phase_key] = self.train
-        self.context[self.step_key] = 0
-        self.signal("phase_started", phase=self.train, index=index, cycle=cycle)
-        self.signal("train_resume", step=self.context[self.run_step_key], cycle=cycle)
+    def _start_train(self):
+        self.completed = False
+        self._set_phase(self.train)
+        self.signal(
+            "phase_started",
+            phase=self.train,
+            index=self.context[self.index_key],
+            cycle=self.context[self.cycle_key],
+        )
+
+    def _finalize_step(self):
+        # Стартовая валидация не создаёт лишний логический шаг.
+        if self.pending_step:
+            self.pending_step = False
+            self.signal("step_finalized", step=self.context[self.run_step_key])
 
     def _complete_all(self):
-        if self.completed:
-            return
         self.completed = True
-        self.context[self.due_key] = False
-        self.context[self.legacy_validation_due_key] = False
-        self.context[self.name_key] = "finished"
-        self.context[self.legacy_phase_key] = "finished"
+        self._set_phase("finished")
+        self._finalize_step()
         self.signal("phases_completed", step=self.context[self.run_step_key])
 
     def state_dict(self):

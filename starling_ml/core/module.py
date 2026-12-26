@@ -26,6 +26,10 @@ class Module:
         """Рассылает событие, не зная список его получателей."""
         self._emit(signal, source=self.name, **payload)
 
+    def _after_signals(self, callback):
+        """Движок откладывает действие до окончания рассылки. Отдельный модуль выполняет сразу."""
+        callback()
+
     def ready(self):
         """Вызывается после setup всех модулей; подходит для checkpoint restore."""
 

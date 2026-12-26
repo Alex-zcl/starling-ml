@@ -47,8 +47,16 @@ class ClearMLLogger(Module):
             return
         if signal in self.signals:
             self._write(payload.get("phase"))
-        if signal == "run_end" and self.task is not None:
-            self.task.close()
+        if signal == "run_end":
+            self.close()
+
+    def close(self):
+        # Закрываем и при исключении в pipeline, когда run_end не наступил.
+        resource = getattr(self, "task", None)
+        if resource is not None:
+            self.task = None
+            self.enabled = False
+            resource.close()
 
     def _write(self, phase=None):
         """Разделяет tag `title/series` в нативный формат ClearML."""

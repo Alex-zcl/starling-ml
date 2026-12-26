@@ -278,12 +278,18 @@ class LinearWeightSchedule(Module):
         # В 0.4 глобальный RunManager публикует phase-neutral run_step_end.
         # Явно заданный старый train_step_end по-прежнему поддерживается.
         self.listen_signals = {signal} if signal else {"run_step_end", "train_step_end"}
+        self.last_step = None
         self.context[output] = self.start
 
     def reaction(self, signal, source=None, **payload):
         if signal not in self.listen_signals:
             return
-        step = min(int(self.context[self.step_key]), self.steps)
+        # Рецепты 0.3 и 0.4 посылают разные события для одного шага.
+        step = int(self.context[self.step_key])
+        if step == self.last_step:
+            return
+        self.last_step = step
+        step = min(step, self.steps)
         alpha = step / self.steps
         self.context[self.output] = self.start + alpha * (self.target - self.start)
         self.signal("weights_changed")

@@ -64,7 +64,6 @@ class RegressionTests(unittest.TestCase):
         cfg["modules"]["phase"]["params"]["validate_every"] = 1
         self.assertFalse(analyze_config(cfg).ok)
 
-    @unittest.expectedFailure
     def test_run_end_follows_step(self):
         cfg = get_config("classification", max_steps=1)
         cfg["modules"]["trace"] = {"class": __name__ + ".Trace"}

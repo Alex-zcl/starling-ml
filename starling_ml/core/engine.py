@@ -1,6 +1,7 @@
 """Небольшой интерпретатор конфигурации и runtime-pipeline."""
 
 import importlib
+from collections import deque
 
 from .context import Context
 from .config import read_config
@@ -48,41 +49,47 @@ class Engine:
             self.config.get("constants", {}), self.contracts, owners=self.analysis.owners
         )
         self.modules = {}
+        self._events = deque()
+        self._after = deque()
+        self._dispatching = False
+        self._opened = []
         self._closed = False
         self._is_setup = False
         self._build_modules()
 
+    def __enter__(self):
+        if self._closed:
+            raise RuntimeError("Engine already closed")
+        return self
+
+    def __exit__(self, exc_type, error, traceback):
+        self._close(error)
+
     def setup(self):
-        """Инициализирует модули в автоматически найденном порядке."""
+        """При сбое закрываем и модуль, успевший открыть лишь часть ресурсов."""
+        if self._closed:
+            raise RuntimeError("Engine already closed")
         if self._is_setup:
             return self
-        for name in self.analysis.setup_order:
-            params = self._resolve(self.module_config[name].get("params", {}))
-            self.modules[name].setup(**params)
+        try:
+            for name in self.analysis.setup_order:
+                params = self._resolve(self.module_config[name].get("params", {}))
+                module = self.modules[name]
+                self._opened.append(module)
+                module.setup(**params)
+            for module in self.modules.values():
+                module.ready()
+        except BaseException as error:
+            self._close(error)
+            raise
         self._is_setup = True
-        for module in self.modules.values():
-            module.ready()
         return self
 
     def run(self):
-        """Исполняет pipeline без скрытой перестановки runtime-шагов."""
-        if self._closed:
-            raise RuntimeError("Engine already closed; create a new Engine to resume")
-        try:
+        """Внешний и ручной запуски используют одну и ту же очистку."""
+        with self:
             self.setup()
             self._run_steps(self.pipeline)
-        except BaseException as exc:
-            # Ошибка не маскируется ошибкой cleanup; задача close — освободить ресурсы.
-            for module in reversed(list(self.modules.values())):
-                try:
-                    module.close()
-                except Exception as cleanup_error:
-                    if hasattr(exc, "add_note"):
-                        exc.add_note(f"Cleanup {module.name}: {cleanup_error}")
-            self._closed = True
-            raise
-        else:
-            self.close()
         return self
 
     def state_dict(self):
@@ -98,23 +105,51 @@ class Engine:
                 self.modules[name].load_state_dict(value)
 
     def close(self):
-        """Освобождает ресурсы всех модулей даже при ошибке одного из них."""
+        self._close(None)
+
+    def _close(self, original):
         if self._closed:
             return
         self._closed = True
-        errors = []
-        for module in reversed(list(self.modules.values())):
+        failure = original
+        # Зависимый модуль освобождает ресурс до закрытия его поставщика.
+        for module in reversed(self._opened):
             try:
                 module.close()
-            except Exception as exc:
-                errors.append(exc)
-        if errors:
-            raise errors[0]
+            except Exception as error:
+                if failure is None:
+                    failure = error
+                elif hasattr(failure, "add_note"):
+                    failure.add_note(f"close({module.name}): {error}")
+        if original is None and failure is not None:
+            raise failure
 
     def signal(self, signal, source=None, **payload):
-        """Синхронно рассылает событие всем модулям."""
-        for module in list(self.modules.values()):
-            module.reaction(signal, source=source, **payload)
+        """Сначала все получают текущее событие, затем вложенные в порядке отправки."""
+        self._events.append((signal, source, payload))
+        if self._dispatching:
+            return
+        self._dispatching = True
+        recent = deque(maxlen=8)
+        try:
+            # Лимит относится к одной цепочке, а не ко всему эксперименту.
+            for _ in range(10000):
+                if self._events:
+                    name, sender, data = self._events.popleft()
+                    recent.append(name)
+                    for module in self.modules.values():
+                        module.reaction(name, source=sender, **data)
+                elif self._after:
+                    # Например, принимаем решение об остановке после всех метрик.
+                    callback = self._after.popleft()
+                    callback()
+                else:
+                    return
+            raise RuntimeError(f"Слишком длинная цепочка сигналов: {list(recent)}")
+        finally:
+            self._dispatching = False
+            self._events.clear()
+            self._after.clear()
 
     def _build_modules(self):
         """Создаёт лёгкие Python-обёртки до тяжёлого setup."""
@@ -123,6 +158,7 @@ class Engine:
             module = cls(self.context.view(name))
             module.name = name
             module._emit = self.signal
+            module._after_signals = self._after.append
             module._snapshot = self.state_dict
             module._restore = self.load_state_dict
             self.modules[name] = module

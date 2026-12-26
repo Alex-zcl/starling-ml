@@ -69,7 +69,7 @@ class TqdmReporter(Module):
                 self._update_train(payload.get("run_step"), payload.get("step"))
             elif phase == "validation":
                 self._update_validation()
-        elif signal == "train_step_end":
+        elif signal == "train_step_end" and "phase" not in payload:
             self._update_train()
         elif signal == "validation_start":
             if self.validation_bar is None:

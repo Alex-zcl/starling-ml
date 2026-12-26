@@ -111,8 +111,15 @@ def get_config(task="segmentation", *, max_steps=3, seed=42, device="cpu"):
         ],
     )
     body += [dict(call="optimizer"), dict(when=dict(condition="$ctx:optim.main.did_step", body=[dict(signal="step_completed")]))]
-    config["pipeline"] = [dict(signal="run_started"), dict(while_=None)]
-    config["pipeline"][1] = {"while": dict(condition="$ctx:run.stop", equals=False, max_iterations=100000, body=body)}
+    # Считаем только итерации подряд без шага. Длительность успешного запуска задаёт max_steps.
+    body.insert(0, {"call": "phase"})
+    config["pipeline"] = [
+        {"signal": "run_started"},
+        {"while": {
+            "condition": "$ctx:run.stop", "equals": False,
+            "progress": "$ctx:run.step", "max_stalled": 100000, "body": body,
+        }},
+    ]
     return config
 
 
