@@ -1,64 +1,13 @@
-# Состояние для возобновления — 0.4.0
+# Заметки для продолжения работы
 
-Дата фиксации: 23 сентября 2026. Это документ состояния **сохранённых файлов**.
-При возобновлении в workspace нашлись частичные 0.3 исходники и старые документы,
-но не ранее заявленные анализатор/standard configs/78 tests. Недостающее восстановлено
-и проверено заново; сообщения прежнего чата не являются evidence выполнения тестов.
+Работа над 0.5.0 находится в `develop/v0.5.0`. Перед изменениями сверьте последний коммит и результаты CI для него. [Краткое руководство](HANDOFF.md) содержит команды. [Миграция](MIGRATION.md) показывает изменения для пользователя. [Ограничения](KNOWN_ISSUES.md) отделяют проверенные сценарии от открытых задач.
 
-## Готово
+## Следующая итерация 0.6.0
 
-- ConfigFragment/compose, phase_module и готовые monitoring-профили.
-- Раздельные RunManager/PhaseManager с совместимыми legacy keys/signals.
-- Независимые train/validation segmentation metrics и validation objective.
-- RunDirectoryManager, text log, phase-aware console/tqdm/TensorBoard/ClearML.
-- Public Engine(config), load/save YAML, get_config, analyze_config, CLI.
-- Dataset counts, шесть ролей весов, explicit masks/costs/importance.
-- BCE/focal/CE, overlap reducers, Generalized Dice, Mixer sufficient stats.
-- Stable sums, ignored targets, [B]/[B,C]/tokens/2D/3D shapes.
-- Context mutates/frozen constants, lifecycle guards, weight signals.
-- Optimizer exact/micro_mean, clipping, partial-window policy, state.
-- Full checkpoints с RNG, module states и встроенным BatchSource cursor.
-- Device transforms, factories, scheduler, early stopping, EMA.
-- DDP integration и independent launcher; статусы проверок различаются.
-- 15 synthetic recipes, включая weighted segmentation, validation, GAN и ragged detection.
-- Документы для самостоятельной передачи проекта другой модели.
+1. Расширить двухпроцессный тест Gloo на валидацию с нечётным размером выборки. Сравнить индексы объектов, статистики и итоговый loss с одним процессом.
+2. Обработать процесс без локальных примеров и проверить одинаковую последовательность коллективных операций у всех участников.
+3. Проверить синхронное завершение по ранней остановке и аварийный выход при ошибке одного процесса.
+4. Отдельно проверить два оптимизатора и синхронизацию дискриминатора. До этого сохранить явную диагностику неподдерживаемой комбинации.
+5. Повторить основные сценарии на GPU с NCCL и AMP, когда среда доступна.
 
-## Последняя проверка
-
-См. VALIDATION_REPORT.md и validation/tests.txt. В отчёт включены только фактически
-выполненные проверки. DDP Gloo остановился до обучения из-за Operation not permitted
-при создании socket. CUDA отсутствует. Optional pretrained pipelines не запускались.
-
-## Ограничения и технические решения
-
-Exact accumulation хранит graphs: это точная математика reduction, но не экономия памяти.
-Перед checkpoint pending accumulation запрещён; flush/drop задаются явно сигналом
-flush_optimization и политикой partial. Для нескольких optimizer run.step меняется
-только после выбранного логического update в pipeline.
-
-BatchSource — deterministic map-style cursor. Multi-worker DataLoader, случайный
-preprocessing во внешних процессах, streaming datasets и environment states требуют
-собственного checkpoint protocol. Per-rank restore требует прежнего world size.
-
-Synthetic validation использует тот же dataset для проверки wiring; для реального
-эксперимента нужны отдельные train/validation datasets. Synthetic language target
-показывает layout, а не production language modeling labels policy.
-
-VLM/Florence, latent/text-conditioned diffusion и полный PPO rollout не доведены до
-реального end-to-end recipe. Detection baseline не является COCO evaluator.
-
-## Карта кода
-
-- starling_ml/core: Context, Module, Engine, config I/O.
-- starling_ml/analysis.py: диагностика без изменения config.
-- starling_ml/configs.py и recipes.py: импортируемые стандартные конфиги.
-- starling_ml/ops: чистая математика; objectives.py — sufficient stats.
-- starling_ml/modules: runtime adapters и stateful modules.
-- starling_ml/checkpoint.py: RNG/state I/O вне Engine.
-- starling_ml/distributed.py: process group + DDP adapter.
-- starling_ml/launcher.py: независимые процессы с отдельными outputs.
-- tests/test_v03_math.py, test_v03_runtime.py: regression проверки новой версии.
-- examples/check_ddp.py: воспроизводимая граница непроверенного distributed пути.
-
-При продолжении сначала прочитать HANDOFF.md. Не пересобирать архитектуру с нуля
-и не менять математические договорённости ради совместимости с привычным Trainer.
+При изменении порядка событий повторить tests/test_signals.py и tests/test_resume.py. Восстановление проверять на каждой границе шага с неизменным планом. Удлинение уже завершённого запуска тестировать отдельно. Политики сохранения состояния и поддержка разных форматов данных перечислены в [дальнейшем плане](ROADMAP.md).

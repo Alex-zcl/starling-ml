@@ -1,77 +1,54 @@
-# Отчёт проверки 0.4.0
+# Проверка Starling ML 0.5.0
 
-Дата: 2026-09-25. Проверялось фактическое содержимое релиза Starling ML 0.4.0.
+Ветка `develop/v0.5.0` подготовлена для проверки 26 декабря 2026 года. Код и тесты проверены локально и в [GitHub Actions на коммите 8a4057e](https://github.com/Alex-zcl/starling-ml/actions/runs/51965041181). Для проверки конкретной сборки используйте CI соответствующего коммита.
 
-## Среда
-
-Linux, Python 3.12.14, PyTorch 2.14.0+cpu, PyYAML 6.0.3, SciPy 1.17.0.
-CUDA недоступна. Network sockets для Gloo запрещены средой.
-Заявленный Python >=3.10 / torch>=2.3 — границы package metadata, а не проверенная
-матрица всех версий; перед публикацией нужен CI.
-
-## Выполнено
+## Результаты
 
 | Проверка | Результат |
 |---|---|
-| unittest discovery | **78 tests, OK** |
-| 15 standard configs | обучение на CPU с реальными forward/backward/optimizer steps |
-| RunManager + PhaseManager | start/periodic/final validation, zero steps, stop и checkpoint continuation |
-| config composition | strict conflicts, recipe + monitoring profiles, phase template expansion |
-| phase metrics/loss | независимые train/validation accumulators и отдельный validation objective |
-| monitoring | console/text smoke, run directories и cleanup tqdm до setup |
-| classification/segmentation/token shapes | отдельные math tests и synthetic recipes |
-| FP16/BF16 zero weights | finite loss и backward на CPU |
-| большие FP16 overlap sums | finite forward/backward |
-| ignore masks, unknown targets | исключены из соответствующих denominators и confusion stats |
-| focal costs | проверено значение по ручной формуле; p берётся до weighting |
-| present/empty vs empty_cost | проверено сокращение importance и сохранение абсолютного cost |
-| class_macro / pair_mean / sample_mean / batch_stats | численные invariants и merge gradients |
-| exact accumulation | loss/gradient equivalence с единым batch, включая unequal valid counts |
-| checkpoint resume | параметры совпадают с непрерывным CPU запуском без допуска |
-| config analyzer | syntax/signature/references/cycles, warnings, metadata, published loss outputs |
-| weight signals | результат не зависит от порядка producer/consumer в config |
-| независимые workers | два spawn-процесса, разные outputs/checkpoints |
-| wheel build/install | wheel 0.4.0 собран, установлен в отдельный target, импорт подтверждён из installed path |
-| installed public API | все 15 recipes запущены из установленного wheel |
-| CLI analyzer | опубликована понятная сводка weighted segmentation |
-| source distribution | собран setuptools backend |
-| release metadata | distribution `starling-ml`, import `starling_ml`, MIT license и URLs проверены внутри wheel |
-| Twine validation | wheel и sdist: PASSED |
+| Модульные и регрессионные тесты | 140 прошли, пропусков и ожидаемых ошибок нет |
+| Покрытие с учётом ветвлений | 71% при запуске unittest. Отдельные скрипты в эту цифру не входят |
+| 15 стандартных конфигов | В каждом случае два шага, конечный loss, веса основной сети изменились. Словарь и YAML привели к одинаковым параметрам |
+| 15 исходных YAML из 0.4.0 | Завершили запуск с указанным в файле числом шагов |
+| Продолжение обучения | Сохранение после первого шага и продление до двух дали те же параметры, что непрерывное обучение, во всех 15 сценариях |
+| Снимки в ходе одного плана | Для сегментации с валидацией проверено продолжение с каждой из четырёх границ. Совпали параметры, состояние оптимизатора, позиция в данных, расписание и история метрик |
+| CLI и документация | Проверены флаг --steps, запуск полного demo и Python-примеры в README, STEP_LIFECYCLE, PHILOSOPHY и examples/README |
+| Независимые процессы | Два CPU-эксперимента создали отдельные каталоги и снимки |
+| GitHub Actions | Успешны Python 3.10, 3.12 и 3.13, проверка сборки и два процесса Gloo |
+| Пакет | Собраны wheel и sdist. Wheel установлен отдельно от исходников, проверены импорт, версия, обе точки входа и все 15 конфигов |
 
-Logs: validation/tests.txt, validation/wheel.txt, validation/analyzer.txt.
-Количество unit tests не включает число subtests: 15 recipes выполняются в одном
-parameterized unittest method. Несколько проверок optional integrations используют
-mock factories; они не доказывают реальную загрузку pretrained models.
+Вариант с продлением уже завершённого запуска сохраняет прежнюю финальную проверку. В `segmentation_validation` при переходе с одного шага на два получается три валидации, в исходном плане из двух шагов их две. При восстановлении прерванного запуска с исходным лимитом история совпадает.
 
-## Заблокировано или не проверялось
+## Численные проверки
 
-**Двухпроцессный DDP не прошёл до этапа обучения.** `examples/check_ddp.py` попытался
-создать Gloo process group с file rendezvous и завершился при создании TCP socket:
-`Operation not permitted`. Это ограничение среды; корректность полного DDP пути
-не подтверждена. Log находится в validation/ddp.txt. Автоматическое повышение прав
-не использовалось. Script оставлен для повторения на обычной машине.
+- При 32 примерах семь валидационных батчей размером до пяти дают тот же итоговый loss, что и один батч из 32. Проверено отдельно от значения последнего батча.
+- Для CE, Dice и generalized Dice при NaN в исключённой позиции проверены конечность результата и нулевой градиент на этой позиции. Для focal с дробной степенью проверены насыщенные логиты в float32 и float64.
+- В 12 из 15 шаблонов максимальное отклонение параметров одного шага на 8 примерах от двух микробатчей по 4 оказалось меньше 0.0000003. При фиксированных времени и шуме проверена также эквивалентность diffusion. У contrastive изменяется состав отрицательных примеров. Несовместимый режим накопления генератора в стандартном GAN отклоняется до запуска.
 
-Не выполнялись CUDA/AMP/NCCL, реальные pretrained SMP/HF/Florence/Diffusers/MONAI
-pipelines, внешние tracking services, обучение на реальных данных и benchmark качества.
-PPO primitives/replay/env adapter не являются полным проверенным online trainer.
-Матрица ограничений подробно приведена в INTEGRATIONS.md.
+## Внешние модели
 
-## Что именно означает exact
+Для каждого запуска использовались два обновления на CPU. Входы синтетические, веса и датасеты из сети не загружались. Цель проверки состоит в прохождении данных через реальные классы библиотек и обновлении параметров.
 
-Проверено объединение математических stats native objectives. Сравнение целого batch
-с microbatches использует детерминированные models без BatchNorm/dropout. Оно не
-доказывает идентичность stochastic forward или расширение contrastive negatives между
-microbatches. Exact mode хранит graphs и не заявляется как способ снизить память.
+| Модель | Loss первого шага | Loss второго шага | Тензоров параметров изменилось |
+|---|---:|---:|---:|
+| Уменьшенная Florence-2 | 4.20154 | 4.10821 | 198 |
+| Diffusers UNet2DModel | 0.81718 | 0.71305 | 114 |
+| MONAI UNet 2D | 1.83704 | 1.82270 | 14 |
+| SMP FPN ResNet-18 | 4.66510 | 7.32850 | 91 |
 
-## Воспроизводимые команды
+У FPN ошибка на втором батче выросла. Два батча не позволяют оценить сходимость. Пример Titanic проверен на искусственных строках и небольшом тестовом CSV. Построение 3D-поверхности дало 96 вершин и 188 граней. Запуск с TensorBoard, tqdm и текстовым журналом завершил пять шагов. ClearML проверялся без создания внешней задачи.
+
+## Среда и воспроизведение
+
+Локально использовались Linux, Python 3.12.16, PyTorch 2.8.0+cpu, PyYAML 6.0.3 и SciPy 1.17.0. Версии дополнительных пакетов и команды приведены в [примерах](examples/README.md). Локальное окружение отклоняет создание сетевого сокета Gloo. В GitHub Actions прошли сравнение loss и градиентов с единым батчем и стандартное обучение на двух процессах. GPU, NCCL и AMP на CUDA не проверялись.
 
 ```bash
-python -m pip install -e '.[detection]'
-OMP_NUM_THREADS=1 python -m unittest discover -s tests -v
-python examples/check_launcher.py
-python examples/check_ddp.py
+python -m pip install -e '.[detection,tracking]'
+python -m unittest discover -s tests -v
+python run_demo.py
 python -m starling_ml --recipe weighted_segmentation --analyze-only
+python examples/check_launcher.py
+python -m build
 ```
 
-78 тестов относятся к фактическому повторному прогону 0.4.0. При будущих изменениях
-обновлять отчёт после тестов, а не сохранять старую цифру автоматически.
+[Тесты](validation/tests.txt) · [Рецепты](validation/recipes.txt) · [Анализатор](validation/analyzer.txt) · [Gloo](validation/ddp.txt) · [Сборка](validation/wheel.txt) · [Границы проверки](KNOWN_ISSUES.md)

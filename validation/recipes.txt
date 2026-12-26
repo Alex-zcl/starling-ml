@@ -1,0 +1,16 @@
+task yaml step changed finite loss resume_same_weights full/resumed_val_index
+segmentation True 2 True True 1.803841 True 0 0
+segmentation3d True 2 True True 1.695744 True 0 0
+multilabel True 2 True True 1.220285 True 0 0
+classification True 2 True True 1.121446 True 0 0
+regression True 2 True True 1.941250 True 0 0
+language_model True 2 True True 2.783277 True 0 0
+diffusion True 2 True True 0.919842 True 0 0
+contrastive True 2 True True 0.616639 True 0 0
+distillation True 2 True True 0.013432 True 0 0
+rl_bandit True 2 True True -0.010926 True 0 0
+weighted_segmentation True 2 True True 1.211823 True 0 0
+segmentation_validation True 2 True True 1.803841 True 2 3
+gan True 2 True True 0.733861 True 0 0
+detection True 2 True True 1.144761 True 0 0
+instance_segmentation True 2 True True 1.598442 True 0 0

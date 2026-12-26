@@ -5,6 +5,17 @@ test_setup_context_reference_requires_read_permission (test_core.PipelineTests.t
 test_shipped_demo_config_is_valid (test_core.PipelineTests.test_shipped_demo_config_is_valid) ... ok
 test_step_driven_validation (test_core.PipelineTests.test_step_driven_validation) ... ok
 test_zero_steps_finish_immediately (test_core.PipelineTests.test_zero_steps_finish_immediately) ... ok
+test_full_demo (test_examples.CommandLineExamples.test_full_demo) ... ok
+test_passengers (test_examples.CommandLineExamples.test_passengers) ... ok
+test_steps_override (test_examples.CommandLineExamples.test_steps_override) ... ok
+test_clear_pipeline (test_examples.ConfigExamples.test_clear_pipeline) ... ok
+test_example_labels (test_examples.ConfigExamples.test_example_labels) ... ok
+test_examples_are_current (test_examples.ConfigExamples.test_examples_are_current) ... ok
+test_one_writer (test_examples.ConfigExamples.test_one_writer) ... ok
+test_phase_in_dict_key (test_examples.ConfigExamples.test_phase_in_dict_key) ... ok
+test_query_decoder (test_examples.ConfigExamples.test_query_decoder) ... ok
+test_seed_and_validation_split (test_examples.ConfigExamples.test_seed_and_validation_split) ... ok
+test_teacher_follows_device (test_examples.ConfigExamples.test_teacher_follows_device) ... ok
 test_diffusers_pipeline_is_loaded_and_moved (test_integrations.IntegrationImportTests.test_diffusers_pipeline_is_loaded_and_moved) ... ok
 test_disabled_loggers_need_no_optional_packages (test_integrations.IntegrationImportTests.test_disabled_loggers_need_no_optional_packages) ... ok
 test_lazy_imports (test_integrations.IntegrationImportTests.test_lazy_imports) ... ok
@@ -20,7 +31,37 @@ test_sample_weight_changes_per_sample_reduction (test_losses.OverlapTests.test_s
 test_element_class_and_sample_levels (test_losses.ReductionTests.test_element_class_and_sample_levels) ... ok
 test_inverse_frequency_is_normalized_and_clipped (test_losses.WeightTests.test_inverse_frequency_is_normalized_and_clipped) ... ok
 test_presence_weights_distinguish_empty_cases (test_losses.WeightTests.test_presence_weights_distinguish_empty_cases) ... ok
+test_external_loss_requires_denominator (test_objectives_v05.AggregationTests.test_external_loss_requires_denominator) ... ok
+test_no_support (test_objectives_v05.AggregationTests.test_no_support) ... ok
+test_parameter_groups (test_objectives_v05.AggregationTests.test_parameter_groups) ... ok
+test_partial_window_at_pipeline_end (test_objectives_v05.AggregationTests.test_partial_window_at_pipeline_end) ... ok
+test_step_loss_includes_both_microbatches (test_objectives_v05.AggregationTests.test_step_loss_includes_both_microbatches) ... ok
+test_unsupported_combinations (test_objectives_v05.AggregationTests.test_unsupported_combinations) ... ok
+test_validation_with_short_last_batch (test_objectives_v05.AggregationTests.test_validation_with_short_last_batch) ... ok
+test_consistent_valid_labels (test_objectives_v05.NumericalTests.test_consistent_valid_labels) ... ok
+test_detection_counts (test_objectives_v05.NumericalTests.test_detection_counts) ... ok
+test_fractional_gamma (test_objectives_v05.NumericalTests.test_fractional_gamma) ... ok
+test_invalid_shapes_and_weights (test_objectives_v05.NumericalTests.test_invalid_shapes_and_weights) ... ok
+test_masked_nan_before_softmax (test_objectives_v05.NumericalTests.test_masked_nan_before_softmax) ... ok
+test_fixed_diffusion_draws (test_objectives_v05.PreflightTests.test_fixed_diffusion_draws) ... ok
+test_loss_contracts (test_objectives_v05.PreflightTests.test_loss_contracts) ... ok
+test_strict_counters (test_objectives_v05.PreflightTests.test_strict_counters) ... ok
 test_accumulation_sets_did_step_only_on_real_update (test_optimization.OptimizationTests.test_accumulation_sets_did_step_only_on_real_update) ... ok
+test_permission_error_preserves_cursor_and_data (test_resume.BatchTests.test_permission_error_preserves_cursor_and_data) ... ok
+test_resize_class_masks (test_resume.BatchTests.test_resize_class_masks) ... ok
+test_changed_batch_size (test_resume.ResumeTests.test_changed_batch_size) ... ok
+test_every_boundary_matches_full_run (test_resume.ResumeTests.test_every_boundary_matches_full_run) ... ok
+test_extend_completed_run (test_resume.ResumeTests.test_extend_completed_run) ... ok
+test_failed_ready (test_signals.CleanupTests.test_failed_ready) ... ok
+test_logger_close_is_idempotent (test_signals.CleanupTests.test_logger_close_is_idempotent) ... ok
+test_partial_setup_and_reverse_close (test_signals.CleanupTests.test_partial_setup_and_reverse_close) ... ok
+test_early_stop_waits_for_metrics (test_signals.SignalTests.test_early_stop_waits_for_metrics) ... ok
+test_fifo_and_cleanup (test_signals.SignalTests.test_fifo_and_cleanup) ... ok
+test_phase_guard_before_next_batch (test_signals.SignalTests.test_phase_guard_before_next_batch) ... ok
+test_phase_order_and_step_count (test_signals.SignalTests.test_phase_order_and_step_count) ... ok
+test_schedule_once_per_step (test_signals.SignalTests.test_schedule_once_per_step) ... ok
+test_spurious_validation_end (test_signals.SignalTests.test_spurious_validation_end) ... ok
+test_zero_steps (test_signals.SignalTests.test_zero_steps) ... ok
 test_binary_vector_with_channel_cost (test_v03_math.AdditionalMathTests.test_binary_vector_with_channel_cost) ... ok
 test_detection_perfect_ap (test_v03_math.AdditionalMathTests.test_detection_perfect_ap) ... ok
 test_gae_truncation_bootstraps_without_next_episode_trace (test_v03_math.AdditionalMathTests.test_gae_truncation_bootstraps_without_next_episode_trace) ... ok
@@ -76,8 +117,31 @@ test_recipe_and_monitoring_are_composable (test_v04_composition.CompositionTests
 test_ready_experiment_writes_text_log (test_v04_composition.PhaseAndMonitoringTests.test_ready_experiment_writes_text_log) ... ok
 test_tqdm_cleanup_is_safe_before_setup (test_v04_composition.PhaseAndMonitoringTests.test_tqdm_cleanup_is_safe_before_setup) ... ok
 test_validation_recipe_has_separate_phase_metrics_and_loss (test_v04_composition.PhaseAndMonitoringTests.test_validation_recipe_has_separate_phase_metrics_and_loss) ... ok
+test_bad_class_returns_report (test_v05_regressions.RegressionTests.test_bad_class_returns_report) ... ok
+test_batch_outputs_checked_before_setup (test_v05_regressions.RegressionTests.test_batch_outputs_checked_before_setup) ... ok
+test_cyclic_validation_source (test_v05_regressions.RegressionTests.test_cyclic_validation_source) ... ok
+test_early_checkpoint_rejected (test_v05_regressions.RegressionTests.test_early_checkpoint_rejected) ... ok
+test_focal_gradient_at_saturation (test_v05_regressions.RegressionTests.test_focal_gradient_at_saturation) ... ok
+test_frozen_kwargs (test_v05_regressions.RegressionTests.test_frozen_kwargs) ... ok
+test_independent_teacher_params (test_v05_regressions.RegressionTests.test_independent_teacher_params) ... ok
+test_invalid_batch_keeps_previous_pair (test_v05_regressions.RegressionTests.test_invalid_batch_keeps_previous_pair) ... ok
+test_invalid_steps (test_v05_regressions.RegressionTests.test_invalid_steps) ... ok
+test_missing_validation_block (test_v05_regressions.RegressionTests.test_missing_validation_block) ... ok
+test_negative_batch_weight (test_v05_regressions.RegressionTests.test_negative_batch_weight) ... ok
+test_no_accidental_outer_product (test_v05_regressions.RegressionTests.test_no_accidental_outer_product) ... ok
+test_run_end_follows_step (test_v05_regressions.RegressionTests.test_run_end_follows_step) ... ok
+test_seed_controls_sampler (test_v05_regressions.RegressionTests.test_seed_controls_sampler) ... ok
+test_yaml_duplicate_keys (test_v05_regressions.RegressionTests.test_yaml_duplicate_keys) ... ok
+test_bounded_iterate (test_v05_regressions.ValidationTests.test_bounded_iterate) ... ok
+test_default_forward_output (test_v05_regressions.ValidationTests.test_default_forward_output) ... ok
+test_dynamic_count (test_v05_regressions.ValidationTests.test_dynamic_count) ... ok
+test_progress_guard (test_v05_regressions.ValidationTests.test_progress_guard) ... ok
+test_self_reference_is_invalid_before_setup (test_v05_regressions.ValidationTests.test_self_reference_is_invalid_before_setup) ... ok
+test_separate_mutation_and_replacement (test_v05_regressions.ValidationTests.test_separate_mutation_and_replacement) ... ok
 
 ----------------------------------------------------------------------
-Ran 78 tests in 2.310s
+Ran 140 tests in 16.851s
 
 OK
+step=1 phase=train loss=1.1607
+step=1 loss=1.1607

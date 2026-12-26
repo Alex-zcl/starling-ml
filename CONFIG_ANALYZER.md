@@ -7,7 +7,8 @@ print(report)
 report.raise_for_errors()
 ```
 
-Report имеет `issues`, `errors`, `warnings`, `objectives`, `ok`. Каждый Issue содержит
+У отчёта есть `issues`, `errors`, `warnings`, `objectives`, `ok`, `owners` и `setup_order`.
+При запуске тот же анализ доступен через `engine.analysis`. Для отдельной проверки без создания модулей используйте `analyze_config` или `--analyze-only`. Каждый Issue содержит
 severity, code, location и русское сообщение. Это позволяет показать пользователю
 обычный текст либо встроить диагностику в GUI. Предупреждения не блокируют запуск.
 

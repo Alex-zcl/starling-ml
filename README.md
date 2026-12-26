@@ -1,4 +1,4 @@
-# Starling ML 0.4.0
+# Starling ML 0.5.0
 
 [![CI](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/starling-ml.svg)](https://pypi.org/project/starling-ml/)
@@ -11,22 +11,22 @@
 
 ## Быстрый запуск
 
-Python >= 3.10; основная проверка выполнена на Python 3.12, PyTorch CPU.
+Версия 0.5.0 в этой ветке требует Python 3.10+. Установите её из корня репозитория.
 
 ```bash
-python -m pip install starling-ml
+python -m pip install -e .
 ```
 
 ```python
-from starling_ml import Engine, get_config, analyze_config
+from starling_ml import Engine, get_config
 
 config = get_config("weighted_segmentation", max_steps=5)
 config["modules"]["optimizer"]["params"]["lr"] = 3e-4
 
-report = analyze_config(config)
-print(report)
-report.raise_for_errors()
-engine = Engine(config).run()
+engine = Engine(config)
+print(engine.analysis)
+engine.run()
+print(engine.context.data["optim.main.loss"])
 ```
 
 Для полноценного запуска с готовым профилем наблюдения:
@@ -43,24 +43,33 @@ config = get_experiment_config(
 Engine(config).run()
 ```
 
-Для `standard` установите `starling-ml[progress]`; профиль `tracking` дополнительно
+Профилю `standard` нужен пакет tqdm. Установите его через `python -m pip install -e ".[progress]"`. Профиль `tracking` дополнительно
 пишет TensorBoard. ClearML включается только явно профилем `clearml`.
 
 Стандартные конфиги используют маленькие синтетические datasets и модели.
 Они проверяют исполнимость сценария, но не заменяют подготовку реального dataset.
 Никакие модели не скачиваются. Для работы с detection-рецептами установите
-`python -m pip install 'starling-ml[detection]'`.
+`python -m pip install -e '.[detection]'`.
 
 CLI использует тот же API:
 
 ```bash
 starling-ml --recipe weighted_segmentation --analyze-only
 starling-ml --recipe segmentation_validation --steps 3
-starling-ml --config experiment.yaml
+starling-ml --config configs/standard/classification.yaml --steps 2
 ```
 
 Python-модуль называется `starling_ml`: имя `starling` уже занято другим
 проектом в PyPI, поэтому Starling ML не захватывает чужое пространство импортов.
+
+## Что изменилось в 0.5.0
+
+- Выбирайте seed в одном месте, в `config["constants"]["seed"]`.
+- Для снимка после каждого логического шага задайте модулю Checkpoint сигнал `step_finalized`. Для снимка в конце оставьте `run_end`.
+- В готовом рецепте с валидацией `metrics.validation.loss` показывает итог по всей выборке. Значения `train.loss` и `validation.loss` относятся к последнему батчу.
+- Читать веса в форме столбца как `sample_weight` больше нельзя. Передавайте вектор `[B]` или скаляр.
+
+См. [переход с 0.4.0](MIGRATION.md), [порядок событий](STEP_LIFECYCLE.md) и [примеры от Titanic до Florence-2](examples/README.md).
 
 ## Конфигурация
 
@@ -96,8 +105,8 @@ config = compose(
         "standard",
         run_name="experiment-01",
         phase_scalars={
-            "train": {"loss": "train.loss", "dice": "metrics.train.dice_mean"},
-            "validation": {"dice": "metrics.validation.dice_mean"},
+            "train": {"loss": "optim.main.loss", "dice": "metrics.train.dice_mean"},
+            "validation": {"loss": "metrics.validation.loss", "dice": "metrics.validation.dice_mean"},
         },
     ),
 )
@@ -141,7 +150,7 @@ TensorBoard, checkpoints и artifacts; логгеры только читают 
 ## Подключение своих данных и моделей
 
 В стандартном конфиге замените factory и kwargs модуля `dataset` на import path
-вашего map-style dataset; каждая запись должна иметь `input` и `target` (или измените
+вашего map-style dataset. Для рецепта с валидацией замените также `validation_dataset`. Каждая запись должна иметь `input` и `target` (или измените
 `batch.params.outputs`). `BatchSource` поддерживает batch size, shuffle, seed,
 cycle, drop_last и пользовательский `collate_fn` callable/import path.
 Для ragged targets используйте явный collate: padding никогда не добавляется скрыто.
@@ -158,11 +167,15 @@ cycle, drop_last и пользовательский `collate_fn` callable/impor
 пользователь печатает через report. После setup доступны dataset metadata:
 
 ```python
-engine = Engine(config).setup()
-report = analyze_config(config, metadata=engine.context.data.get("data.statistics"))
-print(report)
-report.raise_for_errors()
-engine.run()
+from starling_ml import Engine, analyze_config, get_config
+
+config = get_config("weighted_segmentation", max_steps=2)
+with Engine(config) as engine:
+    engine.setup()
+    report = analyze_config(config, metadata=engine.context.data.get("data.statistics"))
+    print(report)
+    report.raise_for_errors()
+    engine.run()
 ```
 
 `batch=engine.context.data` дополнительно проверяет опубликованные runtime outputs.
@@ -172,14 +185,19 @@ engine.run()
 ## Checkpoint и параллельность
 
 ```python
+from starling_ml import Engine, get_config
 from starling_ml.checkpoint import save_checkpoint, load_checkpoint
+
+config = get_config("classification", max_steps=2)
+engine = Engine(config).run()
 save_checkpoint(engine, "checkpoint.pt")
-config["constants"]["max_steps"] = 10
+config["constants"]["max_steps"] = 4
 resumed = load_checkpoint(Engine(config), "checkpoint.pt").run()
+assert resumed.context.data["run.step"] == 4
 ```
 
 Восстанавливаются состояния модулей, моделей, optimizer, scaler, counters, controllers,
-RNG и cursor встроенного BatchSource. Сохранять можно только на границе optimizer step.
+RNG и cursor встроенного BatchSource. Для автоматического сохранения всего состояния используйте `step_finalized` или `run_end`.
 Чужие checkpoints не загружайте: полный training state использует Python serialization.
 
 Exact accumulation объединяет достаточные stats objective и сохраняет графы всех
@@ -187,16 +205,12 @@ microbatches до backward. Это требует больше памяти. С�
 доступно как `accumulation_mode="micro_mean"`. Для внешнего scalar в exact режиме
 нужен явный normalizer или собственный Objective. Подробности — в `LOSS_WEIGHTING.md`.
 
-`examples/train_distributed.py` — DDP через torchrun. `examples/check_ddp.py` — проверка
-loss и gradients на двух Gloo ranks. В текущей среде сокеты запрещены, поэтому DDP
-**не отмечен как прошедший проверку**. `launcher.run_experiments` запускает независимые
-эксперименты в spawn-процессах; этот путь проверен. Каждый config задаёт собственный
-seed/device; launcher разделяет рабочие каталоги и outputs.
+[Двухпроцессный тест Gloo](examples/check_ddp.py) сравнивает loss и градиенты с единым батчем. [Пример DDP](examples/train_distributed.py) запускается через torchrun. Обе проверки прошли на CPU в GitHub Actions. Для запуска независимых экспериментов с разными конфигами есть [отдельный пример](examples/check_launcher.py).
 
 ## Документы для передачи следующему разработчику
 
 Начать с `HANDOFF.md`, затем `PHILOSOPHY.md`, `LOSS_WEIGHTING.md`, `CONFIG_ANALYZER.md`.
-`MIGRATION.md` описывает отличия от 0.2. `VALIDATION_REPORT.md` отделяет выполненные
+[План разработки](ROADMAP.md) и [известные ограничения](KNOWN_ISSUES.md) описывают дальнейшие задачи. `VALIDATION_REPORT.md` отделяет выполненные
 проверки от ограничений. `RESUME_NOTES.md` фиксирует состояние и следующие работы.
 `AUDIT_v0.2.0.md` и `WEIGHTING_DESIGN.md` — исторические материалы, не описание API.
 

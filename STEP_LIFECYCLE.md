@@ -1,143 +1,63 @@
-> Применяется к общему step-driven pipeline. В 0.4.0 RunManager отвечает за global step/stop, а PhaseManager — за фазовые переходы; актуальные ограничения описаны в README.md и RESUME_NOTES.md.
+# Один шаг обучения в Starling ML 0.5.0
 
-# Step-driven lifecycle
+В стандартном запуске `run.step` считает обновления, которые pipeline признал логическими шагами. `phase.step` относится к текущему окну обучения или валидации. Полный проход по данным не влияет на расписание.
 
-## Состояние запуска
+```python
+from starling_ml import Engine, get_config
 
-`RunManager` создаёт global state:
-
-```text
-run.step
-run.status
-run.finish_requested
-run.stop
+cfg = get_config("segmentation_validation", max_steps=5)
+cfg["modules"]["optimizer"]["params"]["accumulation"] = 2
+cfg["modules"]["phase"]["params"].update(
+    validate_every=2, validate_at_start=False, validate_at_end=True
+)
+ctx = Engine(cfg).run().context.data
+assert ctx["optim.main.micro_step"] == 10
+assert ctx["run.step"] == 5
+assert ctx["run.validation_index"] == 3  # после шагов 2, 4 и 5
 ```
 
-`PhaseManager` создаёт `phase.name`, `phase.index`, `phase.step`, `phase.cycle` и
-`phase.due`. Ключи `run.phase`, `run.validation_index`, `run.validation_due`
-публикуются как compatibility view для конфигов 0.3.
+Если последняя периодическая валидация совпала с концом обучения, выполняется один проход. Стартовая валидация не добавляет шаг обучения. Длину проверки определяет конечный источник `validation_batch` с `cycle=False`. Для учебных данных можно изменить `validation_dataset.params.kwargs.size`.
 
-`run.step` увеличивается только после сигнала:
+## Кто принимает решение
 
-```text
-step_completed
+| Момент | Действие |
+|---|---|
+| Обновлены параметры | OptimizationManager выставляет `did_step`, публикует loss окна и отправляет `optimizer_step` |
+| Сработало условие в pipeline | `step_completed` передаёт управление RunManager. Он увеличивает `run.step` и отправляет `run_step_end` |
+| Завершён шаг обучения | PhaseManager публикует `phase_step_end` и `train_step_end`. Расписания и слушатели могут отреагировать |
+| Пора проверять | Завершается окно train. Начинается validation, источник сбрасывается, pipeline выполняет `iterate` до StopIteration |
+| Данные проверки закончились | `phase_completed` приводит к `phase_ended` и `validation_end`. Метрики публикуют `metrics_ready`, возможен `stop_requested` |
+| Согласованы все последствия шага | `step_finalized` приходит один раз, включая шаги без валидации |
+| Эксперимент закончен | PhaseManager отправляет `phases_completed`. RunManager завершает запуск через `run_end` |
+
+Сигналы обрабатываются последовательно в порядке объявления модулей. Новое событие из reaction ставится в конец очереди. Решение о переходе фазы принимается после обработки очереди. При ошибке в pipeline ресурсы освобождаются через `close()`, даже если `run_end` не наступил.
+
+## Накопление градиента
+
+- В режиме `exact` объединяются статистики. Графы микробатчей остаются в памяти до общего backward.
+- В `micro_mean` каждый микробатч сразу вызывает backward с долей веса. Микробатчи имеют одинаковую важность даже при разных размерах.
+- При неполном окне ручной pipeline должен передать `flush_optimization`. Политика `partial` выбирает ошибку, сброс или обновление через `error`, `drop`, `flush`. После обновления pipeline сам решает, нужно ли отправить `step_completed`.
+- С несколькими оптимизаторами каждый имеет собственный префикс. В стандартном GAN логический шаг задаёт генератор. Накопление нескольких его графов в режиме `exact` несовместимо с обновлением дискриминатора между ними.
+
+## Сохранение и продолжение
+
+```python
+from starling_ml import Engine, compose, get_config, module_fragment
+from starling_ml.checkpoint import load_checkpoint
+
+cfg = compose(
+    get_config("segmentation_validation", max_steps=4),
+    module_fragment(
+        "save", "starling_ml.modules.monitoring.checkpoint.Checkpoint",
+        {"path": "runs/step-{step}.pt", "signal": "step_finalized"},
+        {"reads": ["run.step"]},
+    ),
+)
+Engine(cfg).run()
+continued = load_checkpoint(Engine(cfg), "runs/step-2.pt").run()
+assert continued.context.data["run.step"] == 4
 ```
 
-Pipeline, а не optimizer и не Engine, определяет момент завершения логического step.
+При восстановлении активного окна `run_resumed` сохраняет накопленные счётчики. Уже выполненная стартовая валидация не повторяется. Если увеличить лимит после полного завершения эксперимента, прежняя финальная валидация останется в истории. Это отдельный сценарий продления.
 
-## События
-
-```text
-run_started
-step_completed          внутренний запрос RunManager
-run_step_end            публичное phase-neutral событие после увеличения run.step
-phase_started
-phase_step_end
-phase_completed         внутренний запрос PhaseManager
-phase_ended
-phases_completed        подтверждение RunManager, что финальные фазы завершены
-stop_requested
-run_finish_requested
-run_end
-```
-
-События `train_step_end`, `validation_start/end` и `train_resume` временно
-сохраняются для совместимости существующих reporters.
-
-## Базовый pipeline
-
-```yaml
-- signal: run_started
-
-- while:
-    condition: $ctx:run.stop
-    equals: false
-    body:
-      - call: TrainData
-      - call: TrainForward
-      - call: Loss
-      - call: Optimization
-
-      - when:
-          condition: $ctx:optim.main.did_step
-          equals: true
-          body:
-            - signal: step_completed
-
-      - when:
-          condition: $ctx:phase.due
-          equals: true
-          body:
-            - loop:
-                count: $const:validation_steps
-                body:
-                  - call: ValidationData
-                  - call: ValidationForward
-                  - call: ValidationMetrics
-                  - signal:
-                      name: phase_batch_completed
-                      payload: {phase: validation}
-            - signal:
-                name: phase_completed
-                payload: {phase: validation}
-```
-
-## Gradient accumulation
-
-При `accumulation: 4` модуль оптимизации четыре раза выполняет backward и только на четвёртом вызове устанавливает:
-
-```text
-optim.main.did_step = true
-```
-
-Следовательно:
-
-```text
-micro-batch        1 2 3 4 5 6 7 8
-run.step           0 0 0 1 1 1 1 2
-```
-
-Validation, schedule и checkpoint могут использовать `run.step`, не зная размер accumulation.
-
-## Конечный DataLoader
-
-Для полного прохода по validation loader используется стандартный `StopIteration`:
-
-```yaml
-- iterate:
-    source: ValidationData
-    body:
-      - call: ValidationForward
-      - call: ValidationMetrics
-      - signal: validation_step_end
-```
-
-`DataLoaderSource(cycle=false)` поднимает `StopIteration`, а Engine завершает блок `iterate`.
-
-## Порядок метрик
-
-На `phase_ended(phase=train)`:
-
-```text
-TrainMetrics -> publish -> metrics_ready(phase=train) -> reset
-ValidationMetrics -> reset
-```
-
-На `phase_ended(phase=validation)`:
-
-```text
-ValidationMetrics -> publish -> metrics_ready(phase=validation) -> reset
-```
-
-Logger и weight managers слушают `metrics_ready`, а не надеются на порядок реакций на `validation_end`.
-
-## Несколько optimizer-ов
-
-Для GAN можно создать:
-
-```text
-GeneratorOptimization
-DiscriminatorOptimization
-```
-
-Каждый публикует собственный `did_step`. Pipeline явно решает, когда их комбинация считается одним `step_completed`. В Engine специальной GAN-логики нет.
+Для сохранения в конце подходит `run_end`. Ранние события вроде `optimizer_step` и `metrics_ready` отклоняются для полного снимка. Состояние стороннего модуля должно быть описано в его `state_dict` и `load_state_dict`. Для запуска с готовыми весами без продолжения укажите их в параметрах модели. Загружайте только доверенные файлы экспериментов.
