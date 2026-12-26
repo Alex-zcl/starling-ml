@@ -28,10 +28,10 @@ def setup_order(dependencies):
     return order
 
 
-def count(value):
+def count(value, minimum=0):
     # int(1.5) и int(True) тихо изменили бы план эксперимента.
-    if type(value) is not int or value < 0:
-        raise ValueError(f"Ожидается целое число от нуля, получено {value!r}")
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"Ожидается целое число от {minimum}, получено {value!r}")
     return value
 
 

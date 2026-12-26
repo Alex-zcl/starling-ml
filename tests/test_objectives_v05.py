@@ -145,3 +145,49 @@ class AggregationTests(unittest.TestCase):
         cfg = get_config("contrastive")
         cfg["modules"]["optimizer"]["params"]["accumulation"] = 2
         self.assertIn("LOCAL_NEGATIVES", str(analyze_config(cfg)))
+
+
+class PreflightTests(unittest.TestCase):
+    def test_strict_counters(self):
+        for name, key, value in (
+            ("run", "max_steps", -1),
+            ("phase", "validate_every", 1.5),
+            ("batch", "batch_size", True),
+            ("optimizer", "accumulation", 2.5),
+        ):
+            with self.subTest(key=key):
+                cfg = get_config("classification")
+                cfg["modules"][name]["params"][key] = value
+                self.assertIn(key.upper(), {e.code for e in analyze_config(cfg).errors})
+
+    def test_loss_contracts(self):
+        cfg = get_config("segmentation_validation")
+        cfg["modules"]["optimizer"]["params"]["step_loss"] = "undeclared.loss"
+        cfg["contracts"]["validation_objective"]["reads"] = []
+        codes = {e.code for e in analyze_config(cfg).errors}
+        self.assertTrue({"OUTPUT_KEY", "RUNTIME_KEY"} <= codes)
+
+    def test_fixed_diffusion_draws(self):
+        from unittest.mock import patch
+        from starling_ml.ops.tasks import diffusion_sample
+
+        # В обоих запусках подаём одинаковые шум и время. Изменяем только разбиение.
+        def train(size):
+            cfg = get_config("diffusion", max_steps=1)
+            cfg["modules"]["batch"]["params"]["batch_size"] = size
+            cfg["modules"]["optimizer"]["params"]["accumulation"] = 8 // size
+            times = torch.arange(8).split(size)
+            noise = torch.linspace(-1, 1, 32).reshape(8, 4).split(size)
+
+            def fixed(clean, steps, prediction_type):
+                with (
+                    patch("torch.randint", return_value=next(t)),
+                    patch("torch.randn_like", return_value=next(z)),
+                ):
+                    return diffusion_sample(clean, steps, prediction_type)
+
+            t, z = iter(times), iter(noise)
+            with patch("starling_ml.modules.tasks.diffusion_sample", fixed):
+                return Engine(cfg).run().context.data["model.raw"].state_dict()
+
+        torch.testing.assert_close(train(8), train(4))

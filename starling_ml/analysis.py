@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Mapping
 from .core.config import read_config
 from .core.context import owners_of, readable_keys
-from .core.validation import refs, setup_order, validate_steps
+from .core.validation import count, refs, setup_order, validate_steps
 
 
 @dataclass(frozen=True)
@@ -428,10 +428,25 @@ def _settings(report, name, kind, p):
                 f"modules.{name}.params.signal",
                 "Для полного снимка выберите step_finalized или run_end.",
             )
+    # Проверяем числа до тяжёлого setup. Ссылки на Context разрешатся в самом модуле.
+    limits = {
+        "RunManager": ("max_steps", "validate_every"),
+        "PhaseManager": ("validate_every",),
+        "BatchSource": ("batch_size",),
+        "OptimizationManager": ("accumulation",),
+    }
+    for key in limits.get(kind, ()):
+        if key not in p or (key == "validate_every" and p[key] is None):
+            continue
+        if isinstance(p[key], str) and p[key].startswith("$ctx:"):
+            continue
+        try:
+            count(p[key], minimum=1 if key in {"batch_size", "accumulation"} else 0)
+        except ValueError as error:
+            add("error", key.upper(), f"modules.{name}.params.{key}", str(error))
+            return
     if kind == "OptimizationManager":
-        if p.get("accumulation", 1) < 1:
-            add("error", "ACCUMULATION", name, "accumulation должен быть >= 1.")
-        if p.get("accumulation", 1) > 1:
+        if isinstance(p.get("accumulation"), int) and p["accumulation"] > 1:
             code = (
                 "MICRO_MEAN"
                 if p.get("accumulation_mode", "exact") == "micro_mean"
@@ -615,8 +630,10 @@ def _runtime_references(report, name, kind, params, contract, owners):
         }
     elif kind in {"Forward", "MoveToDevice", "Select", "Detach", "TensorTransform", "AddNoise"}:
         roles = {"input"}
-    elif kind == "OptimizationManager":
+    elif kind in {"OptimizationManager", "ObjectiveMetric"}:
         roles = {"loss", "normalizer"}
+    elif kind == "DecodeQueries":
+        roles = {"prediction"}
     elif kind == "PresenceWeights":
         roles = {"target", "present_weight", "empty_weight", "valid_mask"}
     elif kind == "TargetClassWeights":
@@ -666,7 +683,8 @@ def _runtime_references(report, name, kind, params, contract, owners):
                 )
         if kind == "Forward":
             return
-    output = params.get("output")
+    output_key = "step_loss" if kind == "OptimizationManager" else "output"
+    output = params.get(output_key)
     if kind == "MoveToDevice" and output is None:
         output = params["input"]
     if kind == "DatasetWeights" and params["balance"] == "binary":
@@ -676,5 +694,8 @@ def _runtime_references(report, name, kind, params, contract, owners):
         return
     if isinstance(output, str) and output not in writable:
         report.add(
-            "error", "OUTPUT_KEY", f"modules.{name}.params.output", f"Нет права записать {output}."
+            "error",
+            "OUTPUT_KEY",
+            f"modules.{name}.params.{output_key}",
+            f"Нет права записать {output}.",
         )

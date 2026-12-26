@@ -1,6 +1,7 @@
 """Универсальный менеджер фаз поверх глобального RunManager."""
 
 from ...core.module import Module
+from ...core.validation import count
 
 
 class PhaseManager(Module):
@@ -25,7 +26,7 @@ class PhaseManager(Module):
         legacy_validation_index="run.validation_index",
         legacy_validation_due="run.validation_due",
     ):
-        self.validate_every = int(validate_every or 0)
+        self.validate_every = 0 if validate_every is None else count(validate_every)
         self.validate_at_start = bool(validate_at_start)
         self.validate_at_end = bool(validate_at_end)
         self.train, self.validation = train, validation

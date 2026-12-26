@@ -1,6 +1,7 @@
 """Глобальный lifecycle запуска без знания train/validation/test."""
 
 from ...core.module import Module
+from ...core.validation import count
 
 
 class RunManager(Module):
@@ -26,7 +27,7 @@ class RunManager(Module):
         validation_index="run.validation_index",
         validation_due="run.validation_due",
     ):
-        self.max_steps = int(max_steps)
+        self.max_steps = count(max_steps)
         self.defer_finish = bool(defer_finish)
         self.step_key, self.stop_key = step, stop
 
@@ -40,7 +41,7 @@ class RunManager(Module):
             return
 
         # Совместимость с 0.3: старый RunManager продолжает исполнять validation.
-        self.validate_every = int(validate_every or 0)
+        self.validate_every = 0 if validate_every is None else count(validate_every)
         self.validate_at_start = bool(validate_at_start)
         self.validate_at_end = bool(validate_at_end)
         self.phase_key = phase

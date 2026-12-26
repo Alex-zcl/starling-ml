@@ -4,6 +4,7 @@ import warnings
 import torch
 import torch.distributed as dist
 from ..core.module import Module
+from ..core.validation import count
 from ..ops.objectives import objective_for, stable
 
 
@@ -32,12 +33,12 @@ class OptimizationManager(Module):
     ):
         self.model, self.loss, self.prefix = model, loss, prefix
         self.step_loss = step_loss
-        self.accumulation = int(accumulation)
-        if (
-            self.accumulation < 1
-            or accumulation_mode not in {"exact", "micro_mean"}
-            or partial not in {"error", "drop", "flush"}
-        ):
+        self.accumulation = count(accumulation, minimum=1)
+        if accumulation_mode not in {"exact", "micro_mean"} or partial not in {
+            "error",
+            "drop",
+            "flush",
+        }:
             raise ValueError("Invalid accumulation configuration")
         self.accumulation_mode, self.normalizer, self.partial = (
             accumulation_mode,

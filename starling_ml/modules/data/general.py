@@ -3,6 +3,7 @@
 import torch
 from torch.utils.data import default_collate
 from ...core.module import Module
+from ...core.validation import count
 from .loader import publish_batch
 
 
@@ -27,11 +28,11 @@ class BatchSource(Module):
             path, name = collate_fn.rsplit(".", 1)
             collate_fn = getattr(importlib.import_module(path), name)
         self.collate_fn = collate_fn or default_collate
-        self.batch_size = int(batch_size)
+        self.batch_size = count(batch_size, minimum=1)
         self.shuffle = shuffle
         self.cycle = cycle
         self.drop_last = drop_last
-        if self.batch_size < 1 or not len(dataset):
+        if not len(dataset):
             raise ValueError("Nonempty dataset and positive batch_size required")
         self.generator = torch.Generator().manual_seed(seed)
         self.reset_on = set(reset_on or [])
