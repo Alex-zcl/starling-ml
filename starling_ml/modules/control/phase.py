@@ -38,6 +38,7 @@ class PhaseManager(Module):
         self.legacy_validation_index_key = legacy_validation_index
         self.legacy_validation_due_key = legacy_validation_due
         self.completed = False
+        self.restored = False
         self.pending_step = False
         self.closing = False
 
@@ -83,7 +84,10 @@ class PhaseManager(Module):
             return
         if self.context[self.finish_requested_key]:
             self._complete_all()
-        elif self.validate_at_start and self.context[self.run_step_key] == 0:
+        elif self.restored and not self.completed:
+            # При продолжении активного окна phase_started обнулил бы восстановленные метрики.
+            self.signal("run_resumed", step=self.context[self.run_step_key])
+        elif not self.restored and self.validate_at_start:
             self._start_validation()
         else:
             self._start_train()
@@ -211,4 +215,5 @@ class PhaseManager(Module):
     def load_state_dict(self, state):
         for key, value in state.items():
             self.context[key] = value
+        self.restored = True
         self.completed = self.context[self.name_key] == "finished"

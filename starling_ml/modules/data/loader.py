@@ -1,6 +1,19 @@
 """Тонкий адаптер обычного Python/PyTorch DataLoader к Context."""
 
+from collections.abc import Mapping
+
 from ...core.module import Module
+
+
+def publish_batch(context, outputs, batch):
+    """Сначала собираем все поля. Ошибка в одном поле не должна смешать два батча."""
+    if isinstance(outputs, Mapping):
+        values = {dst: batch[src] for dst, src in outputs.items()}
+    else:
+        if len(set(outputs)) != len(outputs):
+            raise ValueError("Повторные ключи батча")
+        values = dict(zip(outputs, batch, strict=True))
+    context.update(values)
 
 
 class DataLoaderSource(Module):
@@ -32,12 +45,7 @@ class DataLoaderSource(Module):
             self.iterator = iter(self.loader)
             batch = next(self.iterator)
 
-        if isinstance(self.outputs, dict):
-            for context_key, batch_key in self.outputs.items():
-                self.context[context_key] = batch[batch_key]
-        else:
-            for context_key, value in zip(self.outputs, batch):
-                self.context[context_key] = value
+        publish_batch(self.context, self.outputs, batch)
 
     def reaction(self, signal, source=None, **payload):
         if signal in self.reset_on:

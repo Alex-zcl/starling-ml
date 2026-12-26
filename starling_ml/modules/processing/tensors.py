@@ -57,15 +57,23 @@ class ResizeSegmentation(Module):
         self.output_mask = output_mask or mask
 
     def __call__(self):
-        image = F.interpolate(
-            self.context[self.image],
-            self.size,
-            mode="bilinear",
-            align_corners=False,
-        )
-        mask = F.interpolate(self.context[self.mask].float(), self.size, mode="nearest")
+        image, mask = self.context[self.image], self.context[self.mask]
+        # Маски индексов [B, H, W] хранятся без канала, в отличие от multilabel.
+        no_channel = mask.ndim == image.ndim - 1
+        if no_channel:
+            mask = mask.unsqueeze(1)
+        if (
+            image.ndim not in (4, 5)
+            or mask.ndim != image.ndim
+            or image.shape[0] != mask.shape[0]
+            or image.shape[2:] != mask.shape[2:]
+        ):
+            raise ValueError("Несовместимые размеры изображения и маски")
+        mode = "bilinear" if image.ndim == 4 else "trilinear"
+        image = F.interpolate(image, self.size, mode=mode, align_corners=False)
+        resized = F.interpolate(mask.float(), self.size, mode="nearest").to(mask.dtype)
         self.context[self.output_image] = image
-        self.context[self.output_mask] = mask
+        self.context[self.output_mask] = resized.squeeze(1) if no_channel else resized
 
 
 class GaussianNoise(Module):

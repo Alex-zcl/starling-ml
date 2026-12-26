@@ -265,6 +265,11 @@ def _settings(report, name, kind, p):
             value = p.get(key)
             if isinstance(value, (int, float)) and (value < 0 or not __import__("math").isfinite(value)):
                 add("error", "WEIGHT_VALUE", name, f"{key} должен быть конечным и неотрицательным.")
+    if kind == "Checkpoint" and p.get("full_state", True):
+        from .modules.monitoring.checkpoint import EARLY_SIGNALS
+        if p.get("signal") in EARLY_SIGNALS:
+            add("error", "EARLY_CHECKPOINT", f"modules.{name}.params.signal",
+                "Для полного снимка выберите step_finalized или run_end.")
     if kind == "OptimizationManager":
         if p.get("accumulation", 1) < 1:
             add("error", "ACCUMULATION", name, "accumulation должен быть >= 1.")

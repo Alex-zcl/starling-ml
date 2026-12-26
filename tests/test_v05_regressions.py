@@ -73,7 +73,6 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(events[0], "run_started")
         self.assertEqual(events[-1], "run_end")
 
-    @unittest.expectedFailure
     def test_invalid_batch_keeps_previous_pair(self):
         ctx = Context({}, {"data": {"creates": ["x", "y"]}})
         data = DataLoaderSource(ctx.view("data"))
@@ -83,7 +82,6 @@ class RegressionTests(unittest.TestCase):
             data()
         self.assertEqual(dict(ctx.data), {"x": 1, "y": 2})
 
-    @unittest.expectedFailure
     def test_early_checkpoint_rejected(self):
         cfg = get_config("classification")
         cfg["modules"]["save"] = {

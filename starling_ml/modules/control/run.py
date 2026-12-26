@@ -168,7 +168,13 @@ class RunManager(Module):
     def load_state_dict(self, state):
         for key, value in state.items():
             self.context[key] = value
-        if self.context[self.step_key] < self.max_steps:
+        # Контрольная точка может быть сделана до финального run_end.
+        if self.context[self.step_key] >= self.max_steps:
+            if self.defer_finish:
+                self.context[self.finish_requested_key] = True
+            else:
+                self.context[self.stop_key] = True
+        else:
             self.context[self.stop_key] = False
             if self.defer_finish:
                 self.context[self.finish_requested_key] = False
