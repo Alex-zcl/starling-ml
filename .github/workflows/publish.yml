@@ -1,24 +1,17 @@
 name: Publish to PyPI
 
 on:
-  push:
-    branches: ["release/v0.5.0"]
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    # Этот запуск привязан к уже проверенному коммиту main и только к версии 0.5.0.
-    if: github.event.before == 'af73506f2fabc223f521c43e9176a6dc00761172'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: af73506f2fabc223f521c43e9176a6dc00761172
-          persist-credentials: false
-      - name: Verify the exact source commit
-        run: test "$(git rev-parse HEAD)" = "af73506f2fabc223f521c43e9176a6dc00761172"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -35,7 +28,7 @@ jobs:
           from importlib.metadata import version
           from starling_ml import __version__
 
-          tag = os.environ["GITHUB_REF_NAME"].removeprefix("release/v")
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           if tag != version("starling-ml") or tag != __version__:
               raise SystemExit("Tag and package versions differ")
           PYTHON
@@ -51,30 +44,8 @@ jobs:
           name: distributions
           path: dist/
 
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Create the GitHub release for the tested commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET: af73506f2fabc223f521c43e9176a6dc00761172
-        run: |
-          set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
-          gh release create v0.5.0 --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
-            --title "Starling ML 0.5.0" \
-            --notes 'Starling ML 0.5.0 adds ordered signals, consistent step checkpoints, batch validation and loss aggregation across training and validation windows.
-
-          [Release notes](https://github.com/Alex-zcl/starling-ml/blob/v0.5.0/CHANGELOG.md) · [Migration guide](https://github.com/Alex-zcl/starling-ml/blob/v0.5.0/MIGRATION.md) · [Examples](https://github.com/Alex-zcl/starling-ml/tree/v0.5.0/examples)
-
-          **Full changelog** [v0.4.0...v0.5.0](https://github.com/Alex-zcl/starling-ml/compare/v0.4.0...v0.5.0)'
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.5.0" --jq .object.sha)" = "$TARGET"
-
   publish:
-    needs: release
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -87,29 +58,3 @@ jobs:
           name: distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
-
-  verify:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: distributions
-          path: dist/
-      - name: Verify both files on PyPI and install the published wheel
-        run: |
-          set -euo pipefail
-          python -m venv verify
-          for n in {1..10}; do
-            if curl -fsS https://pypi.org/pypi/starling-ml/0.5.0/json -o package.json && \
-              jq -er '.urls[] | .digests.sha256 + "  dist/" + .filename' package.json | sort > published.txt && \
-              sha256sum dist/* | sort | diff -u published.txt - && \
-              verify/bin/python -m pip install --no-cache-dir --no-deps --only-binary=:all: --index-url https://pypi.org/simple starling-ml==0.5.0; then
-              verify/bin/python -c 'from importlib.metadata import version; assert version("starling-ml") == "0.5.0"'
-              exit 0
-            fi
-            sleep 10
-          done
-          exit 1
