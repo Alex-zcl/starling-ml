@@ -1,6 +1,7 @@
 """Простой консольный reporter без внешних зависимостей."""
 
 from ...core.module import Module
+from ...distributed import is_main_process
 from ...ops.tensors import scalar
 
 
@@ -15,8 +16,7 @@ class ConsoleLogger(Module):
         every=1,
         step_key="run.step",
     ):
-        import torch.distributed as dist
-        self.enabled = not dist.is_initialized() or dist.get_rank() == 0
+        self.enabled = is_main_process()
         self.scalars = dict(scalars or {})
         self.phase_scalars = {
             phase: dict(values) for phase, values in (phase_scalars or {}).items()

@@ -1,6 +1,7 @@
 """Опциональная явная интеграция с ClearML."""
 
 from ..core.module import Module
+from ..distributed import is_main_process
 from ..ops.tensors import scalar
 
 
@@ -24,7 +25,7 @@ class ClearMLLogger(Module):
         }
         self.signals = set(signals)
         self.step_key = step_key
-        self.enabled = bool(enabled)
+        self.enabled = bool(enabled) and is_main_process()
         self.task = None
 
         if self.enabled:

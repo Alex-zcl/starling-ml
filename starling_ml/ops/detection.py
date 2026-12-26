@@ -138,3 +138,18 @@ def detection_ap(predictions, targets, num_classes, iou_threshold=0.5, use_masks
         )
     values = torch.tensor(result)
     return dict(ap=values, map=float(values.nanmean()))
+
+
+@torch.no_grad()
+def decode_queries(predictions, threshold=0.5, mask_threshold=0.5):
+    """Последний канал QueryDetector означает отсутствие объекта."""
+    decoded = []
+    for item in predictions:
+        logits = item["logits"]
+        scores, labels = logits.softmax(-1).max(-1)
+        keep = (labels != logits.shape[-1] - 1) & (scores >= threshold)
+        record = dict(scores=scores[keep], labels=labels[keep], boxes=item["boxes"][keep])
+        if "masks" in item:
+            record["masks"] = item["masks"][keep].sigmoid() >= mask_threshold
+        decoded.append(record)
+    return decoded

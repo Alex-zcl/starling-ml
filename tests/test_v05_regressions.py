@@ -111,13 +111,11 @@ class RegressionTests(unittest.TestCase):
         categorical_loss_objective(x, torch.tensor([0]), gamma=0.5).value().backward()
         self.assertTrue(x.grad.isfinite().all())
 
-    @unittest.expectedFailure
     def test_independent_teacher_params(self):
         cfg = get_config("distillation")
         cfg["modules"]["model"]["params"]["kwargs"]["hidden"] = 8
         self.assertNotIn("hidden", cfg["modules"]["teacher"]["params"]["kwargs"])
 
-    @unittest.expectedFailure
     def test_seed_controls_sampler(self):
         cfg = get_config("classification")
         cfg["constants"]["seed"] = 91

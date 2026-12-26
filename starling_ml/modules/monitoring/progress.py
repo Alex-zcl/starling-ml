@@ -1,6 +1,7 @@
 """Опциональный tqdm reporter, который ничего не меняет в обучении."""
 
 from ...core.module import Module
+from ...distributed import is_main_process
 from ...ops.tensors import scalar
 
 
@@ -37,8 +38,7 @@ class TqdmReporter(Module):
             raise ValueError("TqdmReporter mode must be global or phase")
         self.mode = mode
         self.train_total = int(train_total or total)
-        import torch.distributed as dist
-        self.enabled = bool(enabled) and (not dist.is_initialized() or dist.get_rank() == 0)
+        self.enabled = bool(enabled) and is_main_process()
         self.leave = leave
         self.ended = False
 

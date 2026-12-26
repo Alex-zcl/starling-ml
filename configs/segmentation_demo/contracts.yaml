@@ -86,6 +86,7 @@ optimizer:
   - optim.main.micro_step
   - optim.main.grad_norm
   - optim.main.skipped
+  - optim.main.loss
   reads:
   - model.instance
   - train.loss
@@ -136,12 +137,18 @@ train_metrics:
   - batch.target
   mutates: []
   updates: []
+validation_dataset:
+  creates:
+  - validation.dataset
+  reads: []
+  mutates: []
+  updates: []
 validation_batch:
   creates:
   - validation.input
   - validation.target
   reads:
-  - data.dataset
+  - validation.dataset
   mutates: []
   updates: []
 validation_move_input:
@@ -173,6 +180,13 @@ validation_loss:
   reads:
   - validation.output
   - validation.target
+  mutates: []
+  updates: []
+validation_objective:
+  creates:
+  - metrics.validation.loss
+  reads:
+  - validation.loss
   mutates: []
   updates: []
 metrics:

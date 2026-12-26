@@ -129,8 +129,11 @@ class SyntheticDataset:
         spatial=(8, 8),
         sequence_length=8,
         vocabulary=16,
+        split="train",
     ):
-        g = torch.Generator().manual_seed(seed)
+        if split not in {"train", "validation"}:
+            raise ValueError("split must be train or validation")
+        g = torch.Generator().manual_seed(seed + int(split == "validation"))
         self.records = []
         for i in range(size):
             if task in {"segmentation", "multilabel", "segmentation3d"}:
@@ -141,13 +144,16 @@ class SyntheticDataset:
                     y = ((x[0] + 2) * classes / 4).long().clamp(0, classes - 1)
             elif task == "classification":
                 x = torch.randn(features, generator=g)
-                y = (x.sum() > 0).long() % classes
+                # Разбиваем признак на classes интервалов, включая третий класс.
+                y = ((x.mean() + 1) * classes / 2).long().clamp(0, classes - 1)
             elif task == "regression":
                 x = torch.randn(features, generator=g)
                 y = x.sum().reshape(1)
             elif task == "language_model":
                 x = torch.randint(vocabulary, (sequence_length,), generator=g)
                 y = torch.roll(x, -1)
+                # У последнего токена нет продолжения. CrossEntropy пропускает эту позицию.
+                y[-1] = -100
             elif task in {"diffusion", "contrastive", "distillation", "gan"}:
                 x = torch.randn(features, generator=g)
                 y = x.clone()

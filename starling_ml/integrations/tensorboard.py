@@ -1,6 +1,7 @@
 """Опциональная запись Context-значений в TensorBoard."""
 
 from ..core.module import Module
+from ..distributed import is_main_process
 from ..ops.tensors import scalar
 
 
@@ -24,7 +25,7 @@ class TensorBoardLogger(Module):
         self.images = dict(images or {})
         self.signals = set(signals)
         self.step_key = step_key
-        self.enabled = bool(enabled)
+        self.enabled = bool(enabled) and is_main_process()
         self.writer = None
 
         if self.enabled:

@@ -9,6 +9,7 @@
         - call: validation_move_target
         - call: validation_forward
         - call: validation_loss
+        - call: validation_objective
         - call: metrics
         - signal:
             name: phase_batch_completed
@@ -21,8 +22,10 @@
 - while:
     condition: $ctx:run.stop
     equals: false
-    max_iterations: 100000
+    progress: $ctx:run.step
+    max_stalled: 100000
     body:
+    - call: phase
     - call: batch
     - call: move_input
     - call: move_target
@@ -46,6 +49,7 @@
             - call: validation_move_target
             - call: validation_forward
             - call: validation_loss
+            - call: validation_objective
             - call: metrics
             - signal:
                 name: phase_batch_completed

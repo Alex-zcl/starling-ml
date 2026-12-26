@@ -128,8 +128,10 @@ def compose(*parts):
     pipeline_owner = None
 
     for index, raw in enumerate(parts):
-        part = raw if isinstance(raw, ConfigFragment) else ConfigFragment(
-            name=f"config:{index}", config=raw
+        part = (
+            raw
+            if isinstance(raw, ConfigFragment)
+            else ConfigFragment(name=f"config:{index}", config=raw)
         )
         if not isinstance(part.config, Mapping):
             raise TypeError(f"{part.name}: config must be a mapping")
@@ -161,7 +163,7 @@ def compose(*parts):
             result["contracts"][name] = contracts[name]
 
         incoming_pipeline = cfg.get("pipeline", [])
-        if incoming_pipeline:
+        if incoming_pipeline or part.pipeline_mode == "replace":
             if not result["pipeline"] or part.pipeline_mode == "replace":
                 result["pipeline"] = incoming_pipeline
                 pipeline_owner = part.name
@@ -209,7 +211,14 @@ def _replace_phase(value, phase):
     if isinstance(value, str):
         return value.replace("{phase}", phase)
     if isinstance(value, Mapping):
-        return {key: _replace_phase(item, phase) for key, item in value.items()}
+        # Ключ outputs тоже может содержать имя фазы. Совпадение после подстановки опасно.
+        result = {}
+        for key, item in value.items():
+            name = _replace_phase(key, phase)
+            if name in result:
+                raise ConfigConflict(f"Ключ {name!r} повторяется после подстановки фазы")
+            result[name] = _replace_phase(item, phase)
+        return result
     if isinstance(value, list):
         return [_replace_phase(item, phase) for item in value]
     if isinstance(value, tuple):

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ...core.module import Module
+from ...distributed import is_main_process
 from ...ops.tensors import scalar
 
 
@@ -56,6 +57,8 @@ class TextFileLogger(Module):
         step_key="run.step",
         flush=True,
     ):
+        if not is_main_process():
+            return
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.stream = path.open("a", encoding="utf-8")

@@ -4,10 +4,11 @@ constants:
   device: cpu
 modules:
   seed:
+    class: starling_ml.modules.processing.runtime.Seed
     params:
       seed: $const:seed
-    class: starling_ml.modules.processing.runtime.Seed
   dataset:
+    class: starling_ml.modules.processing.runtime.ObjectFactory
     params:
       factory: starling_ml.modules.data.general.SyntheticDataset
       output: data.dataset
@@ -16,81 +17,81 @@ modules:
         spatial:
         - 8
         - 8
-        seed: 42
-    class: starling_ml.modules.processing.runtime.ObjectFactory
+        seed: $const:seed
   batch:
+    class: starling_ml.modules.data.general.BatchSource
     params:
       dataset: $ctx:data.dataset
       outputs:
         batch.input: input
         batch.target: target
       batch_size: 4
-      seed: 42
-    class: starling_ml.modules.data.general.BatchSource
+      seed: $const:seed
   model:
+    class: starling_ml.modules.processing.runtime.ObjectFactory
     params:
       factory: starling_ml.modules.models.architectures.Segmenter
       output: model.raw
       kwargs:
         classes: 3
         spatial_dims: 2
-    class: starling_ml.modules.processing.runtime.ObjectFactory
   device:
+    class: starling_ml.modules.processing.runtime.PrepareModel
     params:
       model: $ctx:model.raw
       device: $const:device
       output: model.instance
-    class: starling_ml.modules.processing.runtime.PrepareModel
   move_input:
+    class: starling_ml.modules.processing.runtime.MoveToDevice
     params:
       input: batch.input
       device: $const:device
-    class: starling_ml.modules.processing.runtime.MoveToDevice
   move_target:
+    class: starling_ml.modules.processing.runtime.MoveToDevice
     params:
       input: batch.target
       device: $const:device
-    class: starling_ml.modules.processing.runtime.MoveToDevice
   forward:
+    class: starling_ml.modules.forward.Forward
     params:
       model: $ctx:model.instance
       input: batch.input
       output: model.output
-    class: starling_ml.modules.forward.Forward
   loss:
+    class: starling_ml.modules.losses.basic.BCEWithLogits
     params:
       prediction: model.output
       target: batch.target
       output: loss.pointwise
-    class: starling_ml.modules.losses.basic.BCEWithLogits
   dice:
+    class: starling_ml.modules.losses.overlap.DiceLoss
     params:
       prediction: model.output
       target: batch.target
       output: loss.dice
       mode: multilabel
       empty_target: false_positive
-    class: starling_ml.modules.losses.overlap.DiceLoss
   mix:
+    class: starling_ml.modules.losses.combine.LossMixer
     params:
       terms:
       - loss: loss.pointwise
       - loss: loss.dice
-    class: starling_ml.modules.losses.combine.LossMixer
   optimizer:
+    class: starling_ml.modules.optimization.OptimizationManager
     params:
       model: $ctx:model.instance
       lr: 0.001
-    class: starling_ml.modules.optimization.OptimizationManager
+      step_loss: optim.main.loss
   run:
+    class: starling_ml.modules.control.run.RunManager
     params:
       max_steps: $const:max_steps
       defer_finish: true
-    class: starling_ml.modules.control.run.RunManager
   phase:
+    class: starling_ml.modules.control.phase.PhaseManager
     params:
       validate_at_end: false
-    class: starling_ml.modules.control.phase.PhaseManager
 contracts:
   seed:
     creates: []
@@ -180,6 +181,7 @@ contracts:
     - optim.main.micro_step
     - optim.main.grad_norm
     - optim.main.skipped
+    - optim.main.loss
     reads:
     - model.instance
     - train.loss
@@ -216,8 +218,10 @@ pipeline:
 - while:
     condition: $ctx:run.stop
     equals: false
-    max_iterations: 100000
+    progress: $ctx:run.step
+    max_stalled: 100000
     body:
+    - call: phase
     - call: batch
     - call: move_input
     - call: move_target
