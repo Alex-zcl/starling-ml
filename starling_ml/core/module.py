@@ -34,12 +34,14 @@ class Module:
 
     def state_dict(self):
         """Stateful-модуль явно описывает своё состояние вместо pickle всего объекта."""
-        if not hasattr(self.context, "_context"):
+        if not hasattr(self.context, "creates"):
             return {}
-        creates = self.context._context._contracts[self.name].get("creates", [])
-        return {key: self.context[key].state_dict() for key in creates
-                if self.context.has(key) and hasattr(self.context[key], "state_dict")}
-
+        creates = sorted(self.context.creates)
+        return {
+            key: self.context[key].state_dict()
+            for key in creates
+            if self.context.has(key) and hasattr(self.context[key], "state_dict")
+        }
 
     def load_state_dict(self, state):
         for key, value in state.items():

@@ -3,6 +3,8 @@
 import importlib
 
 from .context import Context
+from .config import read_config
+from .validation import count
 
 
 class Engine:
@@ -13,36 +15,48 @@ class Engine:
     управления потоком. Поэтому новые ML-сценарии добавляются модулями.
     """
 
-    def __init__(self, constants=None, modules=None, contracts=None, pipeline=None, *, config=None, check=True):
-        # Единый config удобен пользователю; старый явный API сохраняется.
-        if config is not None or (modules is None and constants is not None):
-            from .config import read_config
-            config = read_config(config if config is not None else constants)
-            self.config = config
-            constants, modules, contracts, pipeline = (config.get(k, {} if k != "pipeline" else []) for k in ("constants", "modules", "contracts", "pipeline"))
-        else:
-            self.config = dict(constants=constants or {}, modules=modules or {}, contracts=contracts or {}, pipeline=pipeline or [])
-        self._is_setup = False
-        self._closed = False
-        self.check = check
-        self.module_config = modules or {}
-        self.contracts = contracts or {}
-        self.pipeline = pipeline or []
-        self.context = Context(constants or {}, contracts or {})
-        self.modules = {}
+    def __init__(
+        self,
+        constants=None,
+        modules=None,
+        contracts=None,
+        pipeline=None,
+        *,
+        config=None,
+        check=True,
+    ):
+        from ..analysis import _analyze
 
-        if self.check:
-            from ..analysis import analyze_config
-            self.analysis = analyze_config(self.config)
-            self.analysis.raise_for_errors()
-        self._validate()
+        # Сохраняем старый вызов с четырьмя секциями. Обе формы читаем один раз.
+        if config is None:
+            if modules is None and constants is not None:
+                config = constants
+            else:
+                config = dict(
+                    constants=constants or {},
+                    modules=modules or {},
+                    contracts=contracts or {},
+                    pipeline=pipeline or [],
+                )
+        self.config = read_config(config)
+        self.check = check
+        self.analysis = _analyze(self.config, check=check).raise_for_errors()
+        self.module_config = self.config.get("modules", {})
+        self.pipeline = self.config.get("pipeline", [])
+        self.contracts = self.config.get("contracts", {})
+        self.context = Context(
+            self.config.get("constants", {}), self.contracts, owners=self.analysis.owners
+        )
+        self.modules = {}
+        self._closed = False
+        self._is_setup = False
         self._build_modules()
 
     def setup(self):
         """Инициализирует модули в автоматически найденном порядке."""
         if self._is_setup:
             return self
-        for name in self._setup_order():
+        for name in self.analysis.setup_order:
             params = self._resolve(self.module_config[name].get("params", {}))
             self.modules[name].setup(**params)
         self._is_setup = True
@@ -102,58 +116,6 @@ class Engine:
         for module in list(self.modules.values()):
             module.reaction(signal, source=source, **payload)
 
-    # Этот блок проверяет только структурные ошибки, которые можно найти до
-    # запуска. Фактическое наличие runtime-значения по-прежнему проверяет Context.
-    def _validate(self):
-        module_names = set(self.module_config)
-        contract_names = set(self.contracts)
-        if module_names != contract_names:
-            raise ValueError(
-                "Modules and contracts differ: "
-                f"modules={sorted(module_names)}, contracts={sorted(contract_names)}"
-            )
-
-        owners = self.context._owners
-        for module, contract in self.contracts.items():
-            for key in contract.get("reads", []):
-                if key not in owners:
-                    raise ValueError(f"{module} reads '{key}', but nobody creates it")
-            for key in [*contract.get("updates", []), *contract.get("mutates", [])]:
-                if key not in owners:
-                    raise ValueError(f"{module} updates '{key}', but nobody creates it")
-
-        for module, cfg in self.module_config.items():
-            contract = self.contracts[module]
-            allowed = set(contract.get("reads", []))
-            allowed.update(contract.get("creates", []))
-            allowed.update(contract.get("updates", []))
-            allowed.update(contract.get("mutates", []))
-            for key in self._context_refs(cfg.get("params", {})):
-                if key not in owners:
-                    raise ValueError(f"{module} requires $ctx:{key}, but nobody creates it")
-                if key not in allowed:
-                    raise ValueError(
-                        f"{module} receives $ctx:{key} in setup, but its contract cannot read it"
-                    )
-
-        self._validate_steps(self.pipeline)
-
-    def _validate_steps(self, steps):
-        """Рекурсивно проверяет имена модулей в pipeline."""
-        for step in steps:
-            if not isinstance(step, dict) or len(step) != 1 or not set(step) <= {"call", "signal", "loop", "while", "when", "iterate"}:
-                raise ValueError(f"Invalid pipeline step: {step!r}")
-            if "call" in step and step["call"] not in self.module_config:
-                raise ValueError(f"Unknown module in pipeline: {step['call']}")
-            if "iterate" in step:
-                source = step["iterate"]["source"]
-                if source not in self.module_config:
-                    raise ValueError(f"Unknown iterate source: {source}")
-                self._validate_steps(step["iterate"].get("body", []))
-            for name in ("loop", "while", "when"):
-                if name in step:
-                    self._validate_steps(step[name].get("body", []))
-
     def _build_modules(self):
         """Создаёт лёгкие Python-обёртки до тяжёлого setup."""
         for name, cfg in self.module_config.items():
@@ -165,77 +127,63 @@ class Engine:
             module._restore = self.load_state_dict
             self.modules[name] = module
 
-    def _setup_order(self):
-        """Строит topological order по ссылкам $ctx в setup-параметрах."""
-        owners = self.context._owners
-        deps = {
-            name: {
-                owners[key]
-                for key in self._context_refs(cfg.get("params", {}))
-                if owners[key] != name
-            }
-            for name, cfg in self.module_config.items()
-        }
+    def _run_steps(self, steps, path="pipeline"):
+        for index, step in enumerate(steps):
+            op, value = next(iter(step.items()))
+            location = f"{path}[{index}].{op}"
+            try:
+                self._run_step(op, value, location)
+            except Exception as exc:
+                # Сохраняем класс ошибки. У вложенного сбоя достаточно самого точного пути.
+                if hasattr(exc, "add_note") and not getattr(exc, "__notes__", []):
+                    target = f" {value}" if op == "call" else ""
+                    exc.add_note(f"{location}{target}")
+                raise
 
-        order = []
-        pending = set(self.modules)
-        while pending:
-            ready = [name for name in self.modules if name in pending and deps[name] <= set(order)]
-            if not ready:
-                details = {name: sorted(deps[name] & pending) for name in sorted(pending)}
-                raise ValueError(f"Setup dependency cycle: {details}")
-            order.extend(ready)
-            pending.difference_update(ready)
-        return order
+    def _run_step(self, op, value, path):
+        if op == "call":
+            self.modules[value]()
+        elif op == "signal":
+            event = {"name": value} if isinstance(value, str) else value
+            self.signal(event["name"], source="Engine", **self._resolve(event.get("payload", {})))
+        elif op == "when":
+            if self._condition(value):
+                self._run_steps(value["body"], path + ".body")
+        elif op == "loop":
+            for _ in range(count(self._resolve(value["count"]))):
+                self._run_steps(value["body"], path + ".body")
+        elif op == "iterate":
+            source = self.modules[value["source"]]
+            limit = self._limit(value, "max_iterations")
+            i = 0
+            while limit is None or i < limit:
+                try:
+                    source()
+                except StopIteration:
+                    break
+                self._run_steps(value["body"], path + ".body")
+                i += 1
+        elif op == "while":
+            self._while(value, path)
 
-    # Pipeline DSL специально мал: call/signal/loop сохранены, а while/when/iterate
-    # являются общими конструкциями и не привязывают Engine к конкретной ML-задаче.
-    def _run_steps(self, steps):
-        for step in steps:
-            if "call" in step:
-                self.modules[step["call"]]()
+    def _limit(self, block, key):
+        return count(self._resolve(block[key])) if key in block else None
 
-            elif "signal" in step:
-                signal = step["signal"]
-                if isinstance(signal, str):
-                    self.signal(signal, source="Engine")
-                else:
-                    payload = self._resolve(signal.get("payload", {}))
-                    self.signal(signal["name"], source="Engine", **payload)
-
-            elif "loop" in step:
-                loop = step["loop"]
-                for _ in range(int(self._resolve(loop["count"]))):
-                    self._run_steps(loop["body"])
-
-            elif "while" in step:
-                block = step["while"]
-                iterations = 0
-                limit = block.get("max_iterations")
-                limit = int(self._resolve(limit)) if limit is not None else None
-                while self._condition(block):
-                    if limit is not None and iterations >= limit:
-                        raise RuntimeError("Pipeline while reached max_iterations")
-                    self._run_steps(block["body"])
-                    iterations += 1
-
-            elif "when" in step:
-                block = step["when"]
-                if self._condition(block):
-                    self._run_steps(block["body"])
-
-            elif "iterate" in step:
-                block = step["iterate"]
-                source = self.modules[block["source"]]
-                while True:
-                    try:
-                        source()
-                    except StopIteration:
-                        break
-                    self._run_steps(block.get("body", []))
-
-            else:
-                raise ValueError(f"Unknown pipeline step: {step}")
+    def _while(self, block, path):
+        # Ограничение ожидания не урезает длинный запуск с успешными шагами.
+        limit = self._limit(block, "max_iterations")
+        patience = self._limit(block, "max_stalled")
+        iterations = stalled = 0
+        while self._condition(block):
+            if limit is not None and iterations >= limit:
+                raise RuntimeError(f"{path} reached max_iterations")
+            if patience is not None and stalled >= patience:
+                raise RuntimeError(f"{path}: нет прогресса по {block['progress']}")
+            previous = self._resolve(block.get("progress"))
+            self._run_steps(block["body"], path + ".body")
+            iterations += 1
+            if patience is not None:
+                stalled = stalled + 1 if self._resolve(block["progress"]) == previous else 0
 
     def _condition(self, block):
         """Вычисляет простое условие без собственного языка выражений."""
@@ -262,16 +210,6 @@ class Engine:
         if isinstance(value, dict):
             return {key: self._resolve(item) for key, item in value.items()}
         return value
-
-    def _context_refs(self, value):
-        """Собирает $ctx-ссылки для построения setup-графа."""
-        if isinstance(value, str) and value.startswith("$ctx:"):
-            return [value[5:]]
-        if isinstance(value, (list, tuple)):
-            return [key for item in value for key in self._context_refs(item)]
-        if isinstance(value, dict):
-            return [key for item in value.values() for key in self._context_refs(item)]
-        return []
 
     @staticmethod
     def _import(path):

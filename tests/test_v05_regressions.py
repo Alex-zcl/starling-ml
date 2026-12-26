@@ -23,12 +23,10 @@ class Trace(Module):
 
 
 class RegressionTests(unittest.TestCase):
-    @unittest.expectedFailure
     def test_bad_class_returns_report(self):
         cfg = {"modules": {"a": {"class": 12}}, "contracts": {"a": {}}}
         self.assertFalse(analyze_config(cfg).ok)
 
-    @unittest.expectedFailure
     def test_invalid_steps(self):
         for step in [
             {"loop": {"count": -1, "body": []}},
@@ -37,13 +35,11 @@ class RegressionTests(unittest.TestCase):
         ]:
             self.assertFalse(analyze_config({"pipeline": [step]}).ok)
 
-    @unittest.expectedFailure
     def test_batch_outputs_checked_before_setup(self):
         cfg = get_config("classification")
         cfg["modules"]["batch"]["params"]["outputs"]["typo"] = "target"
         self.assertFalse(analyze_config(cfg).ok)
 
-    @unittest.expectedFailure
     def test_yaml_duplicate_keys(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
@@ -51,7 +47,6 @@ class RegressionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "seed"):
                 read_config(path)
 
-    @unittest.expectedFailure
     def test_frozen_kwargs(self):
         cfg = get_config("diffusion", max_steps=1)
         params = cfg["modules"]["forward"]["params"]
@@ -59,13 +54,11 @@ class RegressionTests(unittest.TestCase):
         params["inputs"] = "$const:inputs"
         self.assertEqual(Engine(cfg).run().context.data["run.step"], 1)
 
-    @unittest.expectedFailure
     def test_cyclic_validation_source(self):
         cfg = get_config("segmentation_validation")
         cfg["modules"]["validation_batch"]["params"]["cycle"] = True
         self.assertFalse(analyze_config(cfg).ok)
 
-    @unittest.expectedFailure
     def test_missing_validation_block(self):
         cfg = get_config("classification")
         cfg["modules"]["phase"]["params"]["validate_every"] = 1
@@ -137,3 +130,63 @@ class RegressionTests(unittest.TestCase):
         engine = Engine(cfg).setup()
         self.addCleanup(engine.close)
         self.assertEqual(engine.modules["batch"].generator.initial_seed(), 91)
+
+
+class ValidationTests(unittest.TestCase):
+    def test_self_reference_is_invalid_before_setup(self):
+        cfg = get_config("classification")
+        cfg["modules"]["model"]["params"]["kwargs"]["hidden"] = "$ctx:model.raw"
+        self.assertIn("SETUP_SELF", {e.code for e in analyze_config(cfg).errors})
+        with self.assertRaises(ValueError):
+            Engine(cfg, check=False)
+
+    def test_separate_mutation_and_replacement(self):
+        contracts = {"a": {"creates": ["x"]}, "b": {"updates": ["x"]}, "c": {"mutates": ["x"]}}
+        ctx = Context({}, contracts)
+        a, b, c = map(ctx.view, contracts)
+        with self.assertRaises(PermissionError):
+            b["x"] = []
+        a["x"] = []
+        c.mutable("x").append(1)
+        self.assertEqual(b["x"], [1])
+        with self.assertRaises(PermissionError):
+            b.mutable("x")
+        with self.assertRaises(PermissionError):
+            c["x"] = []
+        contracts["b"]["updates"].clear()
+        b["x"] = [2]
+        self.assertEqual(a["x"], [2])
+
+    def test_bounded_iterate(self):
+        cfg = get_config("classification")
+        cfg["pipeline"] = [{"iterate": {"source": "batch", "max_iterations": 2, "body": []}}]
+        self.assertEqual(Engine(cfg).run().modules["batch"].cursor, 8)
+
+    def test_dynamic_count(self):
+        cfg = get_config("classification")
+        cfg["pipeline"] = [{"loop": {"count": "$ctx:run.stop", "body": []}}]
+        with self.assertRaisesRegex(ValueError, "целое"):
+            Engine(cfg).run()
+
+    def test_progress_guard(self):
+        cfg = get_config("classification")
+        cfg["pipeline"] = [
+            {
+                "while": {
+                    "condition": True,
+                    "progress": "$ctx:run.step",
+                    "max_stalled": 2,
+                    "body": [],
+                }
+            }
+        ]
+        with self.assertRaisesRegex(RuntimeError, "прогресса"):
+            Engine(cfg).run()
+
+    def test_default_forward_output(self):
+        cfg = get_config("classification")
+        del cfg["modules"]["forward"]["params"]["output"]
+        cfg["contracts"]["forward"]["creates"] = ["other"]
+        cfg["contracts"]["loss"]["reads"] = ["other", "batch.target"]
+        cfg["modules"]["loss"]["params"]["prediction"] = "other"
+        self.assertIn("OUTPUT_KEY", {e.code for e in analyze_config(cfg).errors})

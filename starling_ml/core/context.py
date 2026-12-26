@@ -14,28 +14,34 @@ def freeze(value):
     return value
 
 
+def owners_of(contracts):
+    # При прямом создании Context действуют те же правила, что и в анализаторе.
+    owners = {}
+    for module, contract in contracts.items():
+        for key in contract.get("creates", ()):
+            if key in owners:
+                raise ValueError(f"{key!r} уже создаёт {owners[key]}, второй владелец {module}")
+            owners[key] = module
+    return owners
+
+
+def readable_keys(contract):
+    return frozenset().union(
+        *(contract.get(k, ()) for k in ("creates", "reads", "updates", "mutates"))
+    )
+
+
 class Context:
-    """Хранит константы и runtime-данные с явными правами модулей.
+    """Общие данные. Контракт определяет права каждого представления."""
 
-    Контекст остаётся простым словарём по смыслу, но не позволяет модулю
-    незаметно читать или менять чужое состояние. Это сохраняет гибкость
-    общего контекста и делает зависимости проверяемыми.
-    """
-
-    def __init__(self, constants, contracts):
+    def __init__(self, constants, contracts, *, owners=None):
         self.constants = freeze(dict(constants))
         self._data = {}
-        self._contracts = contracts
-        self._owners = {}
-
-        # У каждого runtime-ключа должен быть ровно один создатель.
-        # Так источник значения всегда можно определить по конфигурации.
-        for module, contract in contracts.items():
-            for key in contract.get("creates", []):
-                if key in self._owners:
-                    owner = self._owners[key]
-                    raise ValueError(f"'{key}' is created by both {owner} and {module}")
-                self._owners[key] = module
+        self._owners = owners_of(contracts) if owners is None else dict(owners)
+        self._contracts = {
+            name: {kind: frozenset(keys) for kind, keys in contract.items()}
+            for name, contract in contracts.items()
+        }
 
     @property
     def data(self):
@@ -53,6 +59,12 @@ class ContextView:
     def __init__(self, context, module):
         self._context = context
         self.module = module
+        # Один раз при создании представления, а не для каждого чтения тензора.
+        contract = context._contracts[module]
+        self.creates = contract.get("creates", frozenset())
+        self._updates = contract.get("updates", frozenset())
+        self._mutable = self.creates.union(contract.get("mutates", ()))
+        self._readable = readable_keys(contract)
 
     def const(self, key):
         """Читает неизменяемую константу эксперимента."""
@@ -75,8 +87,7 @@ class ContextView:
         Обычный reads не является защитной proxy: пользовательский Python-код
         обязан соблюдать контракт. Встроенные адаптеры объявляют mutates явно.
         """
-        contract = self._context._contracts[self.module]
-        if key not in {*contract.get("creates", []), *contract.get("updates", []), *contract.get("mutates", [])}:
+        if key not in self._mutable:
             raise PermissionError(f"{self.module} cannot mutate '{key}'")
         return self[key]
 
@@ -87,26 +98,24 @@ class ContextView:
         except KeyError:
             return default
 
-    def __setitem__(self, key, value):
-        owner = self._context._owners.get(key)
-        updates = set(self._context._contracts[self.module].get("updates", []))
-
-        # Создать значение может только его владелец. После создания владелец
-        # может обновлять его без дублирования ключа в секции updates.
+    def _check_write(self, key):
+        if key in self.creates:
+            return
         if key not in self._context._data:
-            if owner != self.module:
-                raise PermissionError(f"{self.module} cannot create '{key}'")
-        elif owner != self.module and key not in updates:
+            raise PermissionError(f"{self.module} cannot create '{key}'")
+        if key not in self._updates:
             raise PermissionError(f"{self.module} cannot update '{key}'")
 
+    def __setitem__(self, key, value):
+        self._check_write(key)
         self._context._data[key] = value
 
+    def update(self, values):
+        """Сначала проверяем весь набор, иначе у батча может остаться старая метка."""
+        for key in values:
+            self._check_write(key)
+        self._context._data.update(values)
+
     def _check_read_permission(self, key):
-        """Проверяет чтение отдельно, чтобы has/get не обходили контракт."""
-        contract = self._context._contracts[self.module]
-        allowed = set(contract.get("reads", []))
-        allowed.update(contract.get("creates", []))
-        allowed.update(contract.get("updates", []))
-        allowed.update(contract.get("mutates", []))
-        if key not in allowed:
+        if key not in self._readable:
             raise PermissionError(f"{self.module} cannot read '{key}'")

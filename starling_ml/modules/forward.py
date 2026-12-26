@@ -1,5 +1,6 @@
 """Универсальный PyTorch forward без task-specific логики."""
 
+from collections.abc import Mapping
 from contextlib import nullcontext
 
 import torch
@@ -66,10 +67,12 @@ class Forward(Module):
         """Преобразует конфигурацию ключей в args/kwargs модели."""
         if self.input is not None:
             return [self.context[self.input]], {}
-        if isinstance(self.inputs, dict):
+        if isinstance(self.inputs, Mapping):
             return [], {name: self.context[key] for name, key in self.inputs.items()}
-        if isinstance(self.inputs, list):
+        if isinstance(self.inputs, (list, tuple)):
             return [self.context[key] for key in self.inputs], {}
+        if self.inputs is not None:
+            raise TypeError("Forward.inputs должен быть словарём или списком ключей")
         return [], {}
 
     @staticmethod

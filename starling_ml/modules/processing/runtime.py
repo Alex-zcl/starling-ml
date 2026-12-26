@@ -1,12 +1,13 @@
 """Небольшие runtime-операции над объектами и градиентами."""
 import importlib
+from collections.abc import Mapping
 import torch
 from ...core.module import Module
 
 
 def tree_to(value,device,dtype=None):
     if isinstance(value,torch.Tensor):return value.to(device=device,dtype=dtype if value.is_floating_point() else None)
-    if isinstance(value,dict):return {k:tree_to(v,device,dtype) for k,v in value.items()}
+    if isinstance(value,Mapping):return {k:tree_to(v,device,dtype) for k,v in value.items()}
     if isinstance(value,list):return [tree_to(v,device,dtype) for v in value]
     if isinstance(value,tuple):return tuple(tree_to(v,device,dtype) for v in value)
     return value

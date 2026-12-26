@@ -4,6 +4,8 @@ import importlib
 import inspect
 from collections.abc import Mapping
 from .core.config import read_config
+from .core.context import owners_of, readable_keys
+from .core.validation import refs, setup_order, validate_steps
 
 
 @dataclass(frozen=True)
@@ -18,6 +20,8 @@ class Issue:
 class AnalysisReport:
     issues: list = field(default_factory=list)
     objectives: list = field(default_factory=list)
+    setup_order: list = field(default_factory=list)
+    owners: dict = field(default_factory=dict)
 
     @property
     def errors(self):
@@ -47,16 +51,6 @@ class AnalysisReport:
         return "\n".join(lines)
 
 
-def _refs(value, prefix):
-    if isinstance(value, str):
-        return [value[len(prefix):]] if value.startswith(prefix) else []
-    if isinstance(value, Mapping):
-        return [key for v in value.values() for key in _refs(v, prefix)]
-    if isinstance(value, (list, tuple)):
-        return [key for v in value for key in _refs(v, prefix)]
-    return []
-
-
 def _resolve_constants(value, constants):
     if isinstance(value, str) and value.startswith("$const:"):
         return constants.get(value[7:], value)
@@ -80,6 +74,13 @@ def analyze_config(config, *, metadata=None, batch=None):
     except Exception as exc:
         add("error", "CONFIG", "config", str(exc))
         return report
+    return _analyze(config, metadata=metadata, batch=batch)
+
+
+def _analyze(config, *, metadata=None, batch=None, check=True):
+    """Движок передаёт уже прочитанный конфиг. Повторно его не копируем."""
+    report = AnalysisReport()
+    add = report.add
     allowed = {"constants", "modules", "contracts", "pipeline", "metadata"}
     for key in set(config) - allowed:
         add("error", "UNKNOWN_KEY", key, "Неизвестный раздел конфигурации.")
@@ -92,7 +93,6 @@ def analyze_config(config, *, metadata=None, batch=None):
     constants = config.get("constants", {})
     if set(modules) != set(contracts):
         add("error", "CONTRACTS", "contracts", "Для каждого модуля нужен ровно один контракт.")
-    owners = {}
     for name, contract in contracts.items():
         if not isinstance(contract, Mapping):
             add("error", "CONTRACT", name, "Контракт должен быть словарём.")
@@ -103,112 +103,92 @@ def analyze_config(config, *, metadata=None, batch=None):
             if not isinstance(keys, (list, tuple)) or not all(isinstance(k, str) for k in keys):
                 add("error", "CONTRACT_KEYS", name, "Ключи контракта — список строк.")
                 continue
-            if kind == "creates":
-                for key in keys:
-                    if key in owners:
-                        add("error", "DUPLICATE_OWNER", name, f"{key} уже создаёт {owners[key]}.")
-                    owners[key] = name
     if report.errors:
         return report
+    try:
+        owners = report.owners = owners_of(contracts)
+    except ValueError as exc:
+        add("error", "DUPLICATE_OWNER", "contracts", str(exc))
+        return report
     dependencies = {}
+    weights = {}
     resolved = {}
     for name, spec in modules.items():
-        if not isinstance(spec, Mapping) or not isinstance(spec.get("class"), str) or not isinstance(spec.get("params", {}), Mapping):
-            add("error", "MODULE", name, "Нужны class: import path и params: словарь.")
+        if (not isinstance(name, str) or not name or not isinstance(spec, Mapping)
+                or not isinstance(spec.get("class"), str) or not isinstance(spec.get("params", {}), Mapping)):
+            add("error", "MODULE", f"modules.{name}", "Нужны строковое имя класса и словарь параметров.")
             continue
         for key in set(spec) - {"class", "params"}:
             add("error", "MODULE_KEY", name, f"Неизвестный параметр модуля {key}.")
         params = _resolve_constants(spec.get("params", {}), constants)
         resolved[name] = params
         contract = contracts.get(name, {})
-        readable = set().union(*(set(contract.get(k, [])) for k in ("reads", "creates", "updates", "mutates")))
+        readable = readable_keys(contract)
         for key in readable - set(owners):
             add("error", "NO_OWNER", name, f"Никто не создаёт {key}.")
-        refs = _refs(params, "$ctx:")
-        for key in refs:
+        inputs = list(refs(spec.get("params", {}), "$ctx:"))
+        for key in inputs:
             if key not in readable:
                 add("error", "SETUP_PERMISSION", name, f"Нет права читать $ctx:{key}.")
             if key not in owners:
                 add("error", "SETUP_REFERENCE", name, f"Никто не создаёт $ctx:{key}.")
-        dependencies[name] = {owners[k] for k in refs if k in owners and owners[k] != name}
-        for key in _refs(spec.get("params", {}), "$const:"):
+            elif owners[key] == name:
+                add("error", "SETUP_SELF", f"modules.{name}.params", f"Модуль сам создаёт {key}.")
+        dependencies[name] = {owners[k] for k in inputs if k in owners}
+        for key in refs(spec.get("params", {}), "$const:"):
             if key not in constants:
                 add("error", "CONSTANT", name, f"Неизвестная константа {key}.")
+        if not check:
+            continue
         try:
-            path, cls_name = spec["class"].rsplit(".", 1)
-            cls = getattr(importlib.import_module(path), cls_name)
+            path, kind = spec["class"].rsplit(".", 1)
+            cls = getattr(importlib.import_module(path), kind)
             from .core.module import Module
             if not inspect.isclass(cls) or not issubclass(cls, Module):
                 raise TypeError("class должен наследовать Module")
-            inspect.signature(cls.setup).bind(None, **params)
+            bound = inspect.signature(cls.setup).bind(None, **params)
         except Exception as exc:
-            add("error", "SETUP_SIGNATURE", name, str(exc))
+            add("error", "SETUP_SIGNATURE", f"modules.{name}", str(exc))
+            continue
         try:
-            _settings(report, name, spec["class"].rsplit(".", 1)[-1], params)
-        except (TypeError, ValueError) as exc:
-            add("error", "PARAMETER_TYPE", name, str(exc))
-        _runtime_references(report, name, spec["class"].rsplit(".", 1)[-1], params, contract, owners)
-        # Объект по ссылке не защищён proxy; встроенные мутации должны быть видны.
-        if spec["class"].rsplit(".", 1)[-1] in {"Forward", "OptimizationManager", "ModelMode", "ModelToDevice", "DistributedModel"}:
-            model = params.get("model", "")
-            if isinstance(model, str) and model.startswith("$ctx:") and model[5:] not in contract.get("mutates", []):
-                add("warning", "MUTATES", name, "Модуль меняет модель/её режим; объявите model key в mutates.")
-    weight_dependencies = {}
-    for name, spec in modules.items():
-        if isinstance(spec, Mapping) and spec.get("class", "").endswith("WeightProduct"):
-            weight_dependencies[name] = {owners[k] for k in spec.get("params", {}).get("inputs", []) if k in owners}
-    weight_pending = set(weight_dependencies)
-    while weight_pending:
-        ready = {name for name in weight_pending if not (weight_dependencies[name] & weight_pending)}
-        if not ready:
-            add("error", "WEIGHT_CYCLE", "modules", f"Цикл WeightProduct: {sorted(weight_pending)}.")
-            break
-        weight_pending -= ready
-    pending = set(dependencies)
-    done = set()
-    while pending:
-        ready = {n for n in pending if dependencies[n] <= done}
-        if not ready:
-            add("error", "SETUP_CYCLE", "modules", f"Цикл setup: {sorted(pending)}.")
-            break
-        done.update(ready)
-        pending -= ready
+            _settings(report, name, kind, params)
+            # Учитываем и значения по умолчанию, например выход Forward.
+            if cls.__module__.startswith("starling_ml."):
+                bound.apply_defaults()
+                _runtime_references(report, name, kind, bound.arguments, contract, owners)
+            if kind == "WeightProduct":
+                weights[name] = {owners[k] for k in params["inputs"] if k in owners}
+        except (TypeError, ValueError, KeyError) as exc:
+            add("error", "PARAMETER_TYPE", f"modules.{name}.params", str(exc))
 
-    def steps(items, location="pipeline"):
-        if not isinstance(items, (list, tuple)):
-            add("error", "PIPELINE", location, "Ожидается список шагов.")
-            return
-        for index, step in enumerate(items):
-            loc = f"{location}[{index}]"
-            if not isinstance(step, Mapping) or len(step) != 1:
-                add("error", "STEP", loc, "Шаг содержит ровно одну операцию.")
-                continue
-            op, value = next(iter(step.items()))
-            if op == "call":
-                if not isinstance(value, str) or value not in modules:
-                    add("error", "CALL", loc, f"Неизвестный модуль {value}.")
-            elif op == "signal":
-                if not isinstance(value, str) and not (isinstance(value, Mapping) and isinstance(value.get("name"), str)):
-                    add("error", "SIGNAL", loc, "Нужно имя события или {name, payload}.")
-            elif op in {"loop", "while", "when", "iterate"}:
-                required = "count" if op == "loop" else "source" if op == "iterate" else "condition"
-                if not isinstance(value, Mapping) or required not in value or "body" not in value:
-                    add("error", "BLOCK", loc, f"Нужны {required} и body.")
-                    continue
-                if op == "iterate" and value["source"] not in modules:
-                    add("error", "SOURCE", loc, "Неизвестный iterate source.")
-                if op == "while" and "max_iterations" not in value:
-                    add("warning", "UNBOUNDED_LOOP", loc, "Нет max_iterations; завершение зависит от runtime condition.")
-                steps(value["body"], loc + ".body")
-            else:
-                add("error", "OPERATION", loc, f"Неизвестная операция {op}.")
-    steps(config.get("pipeline", []))
-    for key in _refs(config.get("pipeline", []), "$ctx:"):
+        if kind in {"Forward", "OptimizationManager", "ModelMode", "ModelToDevice",
+                    "PrepareModel", "DistributedModel", "HFForward", "HFGenerate"}:
+            model = params.get("model")
+            if isinstance(model, str) and model.startswith("$ctx:") and model[5:] not in contract.get("mutates", []):
+                add("warning", "MUTATES", name, "Модуль меняет модель. Объявите ключ в mutates.")
+
+    try:
+        report.setup_order = setup_order(dependencies)
+    except ValueError as exc:
+        add("error", "SETUP_CYCLE", "modules", str(exc))
+    try:
+        setup_order(weights)
+    except ValueError as exc:
+        add("error", "WEIGHT_CYCLE", "modules", str(exc))
+    if report.errors:
+        return report
+
+    pipeline = config.get("pipeline", [])
+    signals = validate_steps(_resolve_constants(pipeline, constants), modules, resolved, report)
+    for key in refs(pipeline, "$ctx:"):
         if key not in owners:
             add("error", "PIPELINE_REFERENCE", "pipeline", f"Никто не создаёт {key}.")
-    for key in _refs(config.get("pipeline", []), "$const:"):
+    for key in refs(pipeline, "$const:"):
         if key not in constants:
             add("error", "CONSTANT", "pipeline", f"Неизвестная константа {key}.")
+    if not check or report.errors:
+        return report
+    _recipe_checks(report, modules, resolved, signals)
     # Происхождение коэффициента прослеживается по владельцу context key.
     for name, params in resolved.items():
         sources = []
@@ -237,6 +217,17 @@ def analyze_config(config, *, metadata=None, batch=None):
     else:
         _batch(report, batch, modules, resolved)
     return report
+
+
+def _recipe_checks(report, modules, params, signals):
+    # Проверяем только стандартную связку. В своих сценариях фазы могут завершать модули.
+    if modules.get("phase", {}).get("class") == "starling_ml.modules.control.phase.PhaseManager":
+        phase = params["phase"]
+        enabled = phase.get("validate_at_start") or phase.get("validate_at_end", True) or phase.get("validate_every")
+        if enabled and "step_completed" in signals and not signals.intersection({"phase_completed", "validation_completed"}):
+            severity = "error" if {"run", "optimizer", "batch", "model"} <= modules.keys() else "warning"
+            report.add(severity, "VALIDATION_BLOCK", "modules.phase.params",
+                       "Включена валидация, но нет блока с phase_completed.")
 
 
 def _settings(report, name, kind, p):
@@ -366,9 +357,11 @@ def _runtime_references(report, name, kind, params, contract, owners):
         roles = {'target','present_weight','empty_weight','valid_mask'}
     elif kind == 'TargetClassWeights':
         roles = {'target','weights'}
-    readable = set().union(*(set(contract.get(k, [])) for k in ('reads','creates','updates','mutates')))
+    readable = readable_keys(contract)
     keys = [params[k] for k in roles if isinstance(params.get(k), str) and not params[k].startswith('$')]
     if kind == 'Forward':
+        if params.get("input") is not None and params.get("inputs") is not None:
+            report.add("error", "FORWARD_INPUTS", name, "Укажите только input или inputs.")
         inputs = params.get('inputs', [])
         keys += list(inputs.values()) if isinstance(inputs, Mapping) else list(inputs or [])
     if kind == 'WeightProduct':
@@ -384,6 +377,31 @@ def _runtime_references(report, name, kind, params, contract, owners):
     for key in keys:
         if key not in owners or key not in readable:
             report.add('error','RUNTIME_KEY',name,f'{key}: нет владельца или права чтения в контракте.')
-    output = params.get('output')
-    if isinstance(output, str) and output not in set(contract.get('creates', [])) | set(contract.get('updates', [])):
-        report.add('error','OUTPUT_KEY',name,f'{output}: нет права создавать или заменять output.')
+    writable = set(contract.get("creates", ())) | set(contract.get("updates", ()))
+    outputs = params.get("outputs")
+    if kind in {"BatchSource", "DataLoaderSource", "Forward", "HFForward"} and outputs is not None:
+        if not outputs or not isinstance(outputs, (Mapping, list, tuple)):
+            report.add("error", "OUTPUTS", name, "Ожидается непустое отображение выходов.")
+            return
+        if not isinstance(outputs, Mapping) and kind != "DataLoaderSource":
+            report.add("error", "OUTPUTS", name, "Ожидается словарь выходов.")
+            return
+        if len(set(outputs)) != len(outputs):
+            report.add("error", "OUTPUTS", name, "Выходы должны быть уникальны.")
+        for key in outputs:
+            if key not in writable:
+                report.add("error", "OUTPUT_KEY", f"modules.{name}.params.outputs.{key}",
+                           f"Нет права записать {key}.")
+        if kind == "Forward":
+            return
+    output = params.get("output")
+    if kind == "MoveToDevice" and output is None:
+        output = params["input"]
+    if kind == "DatasetWeights" and params["balance"] == "binary":
+        for key in ("positive_output", "negative_output"):
+            if params[key] not in writable:
+                report.add("error", "OUTPUT_KEY", name, f"Нет права записать {params[key]}.")
+        return
+    if isinstance(output, str) and output not in writable:
+        report.add("error", "OUTPUT_KEY", f"modules.{name}.params.output",
+                   f"Нет права записать {output}.")
