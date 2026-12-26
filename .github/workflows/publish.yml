@@ -16,6 +16,24 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      # Проверяем код именно из тега. Номер тега должен совпасть с версией пакета.
+      - name: Check release version and tests
+        env:
+          OMP_NUM_THREADS: "1"
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[detection]'
+          python - <<'PYTHON'
+          import os
+          from importlib.metadata import version
+          from starling_ml import __version__
+
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          if tag != version("starling-ml") or tag != __version__:
+              raise SystemExit("Tag and package versions differ")
+          PYTHON
+          python -m unittest discover -s tests -v
+          python examples/check_ddp.py
       - name: Build and verify distributions
         run: |
           python -m pip install build twine
