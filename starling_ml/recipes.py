@@ -43,9 +43,11 @@ def special_config(task, **options):
         # Validation objective намеренно отдельный: пользователь может заменить
         # его независимо от train CE+Dice mixer.
         add(config,'validation_loss','starling_ml.modules.losses.overlap.DiceLoss',dict(prediction='validation.output',target='validation.target',output='validation.loss',mode='multiclass',empty_target='false_positive'),reads=['validation.output','validation.target'],creates=['validation.loss'])
+        add(config, "validation_objective", "starling_ml.modules.metrics.objective.ObjectiveMetric", {},
+            reads=["validation.loss"], creates=["metrics.validation.loss"])
         metric_keys=[f'metrics.validation.{key}{suffix}' for key in ('precision','recall','f1','dice','iou','accuracy') for suffix in ('','_mean')]
         add(config,'metrics','starling_ml.modules.metrics.segmentation.SegmentationMetrics',dict(num_classes=3,prediction='validation.output',target='validation.target',mode='multiclass'),reads=['validation.output','validation.target'],creates=metric_keys)
-        validation_body = [dict(call=n) for n in ('validation_move_input','validation_move_target','validation_forward','validation_loss','metrics')]
+        validation_body = [dict(call=n) for n in ('validation_move_input','validation_move_target','validation_forward','validation_loss','validation_objective','metrics')]
         validation_body.append({'signal': {'name': 'phase_batch_completed', 'payload': {'phase': 'validation'}}})
         validate={'when':dict(condition='$ctx:phase.due',body=[{'iterate':dict(source='validation_batch',body=validation_body)}, {'signal': {'name': 'phase_completed', 'payload': {'phase': 'validation'}}}])}
         config['pipeline'].insert(1,deepcopy(validate))

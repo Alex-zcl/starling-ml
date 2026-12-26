@@ -90,6 +90,8 @@ class Engine:
         with self:
             self.setup()
             self._run_steps(self.pipeline)
+            for module in self.modules.values():
+                module.check_finished()
         return self
 
     def state_dict(self):

@@ -220,6 +220,15 @@ def _analyze(config, *, metadata=None, batch=None, check=True):
 
 
 def _recipe_checks(report, modules, params, signals):
+    optimizer = params.get("optimizer", {})
+    accumulation = optimizer.get("accumulation", 1)
+    if isinstance(accumulation, int) and accumulation > 1:
+        if "optimizer_d" in modules and optimizer.get("accumulation_mode", "exact") == "exact":
+            report.add("error", "GAN_ACCUMULATION", "modules.optimizer.params",
+                       "Дискриминатор меняется между графами генератора. Для этого GAN выберите accumulation=1.")
+        if modules.get("loss", {}).get("class", "").endswith(".ContrastiveLoss"):
+            report.add("warning", "LOCAL_NEGATIVES", "modules.loss",
+                       "В InfoNCE отрицательные примеры выбираются внутри каждого микробатча.")
     # Проверяем только стандартную связку. В своих сценариях фазы могут завершать модули.
     if modules.get("phase", {}).get("class") == "starling_ml.modules.control.phase.PhaseManager":
         phase = params["phase"]

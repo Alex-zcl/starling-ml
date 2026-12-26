@@ -91,14 +91,12 @@ class RegressionTests(unittest.TestCase):
         cfg["contracts"]["save"] = {"reads": ["run.step"]}
         self.assertFalse(analyze_config(cfg).ok)
 
-    @unittest.expectedFailure
     def test_no_accidental_outer_product(self):
         with self.assertRaises(ValueError):
             categorical_objective(
                 torch.tensor([1.0, 9.0]), torch.tensor([True, True]), sample_weight=[[1.0], [0.0]]
             )
 
-    @unittest.expectedFailure
     def test_negative_batch_weight(self):
         with self.assertRaises(ValueError):
             overlap_from_probabilities(
@@ -108,7 +106,6 @@ class RegressionTests(unittest.TestCase):
                 sample_weight=[1.0, -0.5],
             )
 
-    @unittest.expectedFailure
     def test_focal_gradient_at_saturation(self):
         x = torch.tensor([[30.0, -30.0]], requires_grad=True)
         categorical_loss_objective(x, torch.tensor([0]), gamma=0.5).value().backward()

@@ -1,4 +1,5 @@
 """Достаточные статистики objective для точной accumulation и DDP."""
+
 from dataclasses import dataclass
 import torch
 
@@ -29,10 +30,12 @@ def global_sum(value):
     суммирует его одинаковые производные, что компенсирует DDP averaging.
     """
     import torch.distributed as dist
+
     if not dist.is_available() or not dist.is_initialized():
         return value
     if value.requires_grad:
         from torch.distributed.nn.functional import all_reduce
+
         return all_reduce(value, op=dist.ReduceOp.SUM)
     result = value.clone()
     dist.all_reduce(result)
@@ -42,18 +45,32 @@ def global_sum(value):
 @dataclass
 class Objective:
     """Хранит суммируемые stats и чистую функцию их финальной редукции."""
+
     stats: tuple
     finish: object
     signature: object
+    external_scalar: bool = False
+
+    def detached(self):
+        # На валидации нужны только суммы. Граф всех батчей не сохраняем.
+        return Objective(
+            tuple(x.detach() for x in self.stats), self.finish, self.signature, self.external_scalar
+        )
 
     def value(self, distributed=False):
         stats = tuple(global_sum(s) for s in self.stats) if distributed else self.stats
         return self.finish(*stats)
 
     def merge(self, other):
-        if self.signature != other.signature or len(self.stats) != len(other.stats):
+        if (
+            not isinstance(other, Objective)
+            or self.signature != other.signature
+            or len(self.stats) != len(other.stats)
+        ):
             raise ValueError("Objective or weights changed inside accumulation window")
-        return Objective(tuple(a + b for a, b in zip(self.stats, other.stats)), self.finish, self.signature)
+        return Objective(
+            tuple(a + b for a, b in zip(self.stats, other.stats)), self.finish, self.signature
+        )
 
     def tensor(self):
         value = self.value()
@@ -67,6 +84,15 @@ class MixedObjective:
     terms: tuple
     mode: str = "sum"
 
+    @property
+    def external_scalar(self):
+        return any(obj.external_scalar for _, obj in self.terms)
+
+    def detached(self):
+        return MixedObjective(
+            tuple((w.detach(), obj.detached()) for w, obj in self.terms), self.mode
+        )
+
     def value(self, distributed=False):
         values = [weight * obj.value(distributed) for weight, obj in self.terms]
         total = sum(values)
@@ -76,7 +102,11 @@ class MixedObjective:
         return total
 
     def merge(self, other):
-        if not isinstance(other, MixedObjective) or self.mode != other.mode or len(self.terms) != len(other.terms):
+        if (
+            not isinstance(other, MixedObjective)
+            or self.mode != other.mode
+            or len(self.terms) != len(other.terms)
+        ):
             raise ValueError("LossMixer changed inside accumulation window")
         terms = []
         for (wa, a), (wb, b) in zip(self.terms, other.terms):
@@ -93,3 +123,20 @@ class MixedObjective:
 
 def mean_objective(numerator, denominator, signature="mean"):
     return Objective((numerator, denominator), divide, signature)
+
+
+def objective_for(loss, normalizer=None, *, exact=True):
+    """У внешнего среднего нельзя угадать знаменатель по размеру батча."""
+    obj = getattr(loss, "_starling_ml_objective", None)
+    if obj is not None:
+        if exact and obj.external_scalar:
+            raise ValueError("Mixed external scalar has no exact denominator. Use native Objective")
+        return obj
+    if normalizer is None:
+        if exact:
+            raise ValueError("External scalar requires normalizer key or native Objective")
+        return mean_objective(loss, torch.ones_like(loss), "single_scalar")
+    den = positive_weight(normalizer, loss)
+    if den.ndim:
+        raise ValueError("normalizer must be scalar")
+    return mean_objective(stable(loss) * den, den, "explicit_external_mean")

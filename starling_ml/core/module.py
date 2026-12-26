@@ -33,6 +33,9 @@ class Module:
     def ready(self):
         """Вызывается после setup всех модулей; подходит для checkpoint restore."""
 
+    def check_finished(self):
+        """Проверяет результат успешного pipeline до освобождения ресурсов."""
+
     def close(self):
         """Освобождает ресурсы; реализация должна быть идемпотентной."""
 

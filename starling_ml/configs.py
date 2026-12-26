@@ -84,7 +84,7 @@ def get_config(task="segmentation", *, max_steps=3, seed=42, device="cpu"):
         add("mix", "starling_ml.modules.losses.combine.LossMixer", dict(terms=[dict(loss="loss.pointwise"), dict(loss="loss.dice")]), reads=["loss.pointwise", "loss.dice"], creates=["train.loss"])
         body += [dict(call="dice"), dict(call="mix")]
     optim_keys = ["optim.main." + k for k in ("optimizer", "did_step", "step", "micro_step", "grad_norm", "skipped")]
-    add("optimizer", "starling_ml.modules.optimization.OptimizationManager", dict(model="$ctx:model.instance", lr=.001), reads=["model.instance", "train.loss"], mutates=["model.instance"], creates=optim_keys)
+    add("optimizer", "starling_ml.modules.optimization.OptimizationManager", dict(model="$ctx:model.instance", lr=.001, step_loss="optim.main.loss"), reads=["model.instance", "train.loss"], mutates=["model.instance"], creates=optim_keys + ["optim.main.loss"])
     # RunManager считает только глобальные optimizer steps и завершение запуска.
     add(
         "run",
@@ -150,17 +150,17 @@ def get_experiment_config(
     from .monitoring import monitoring_profile
 
     profile_options = dict(monitoring_options or {})
+    scalars = {"loss": "optim.main.loss"}
+    profile_options.setdefault("scalars", scalars)
     if task == "segmentation_validation":
-        profile_options.setdefault(
-            "scalars",
-            {"loss": "train.loss", "dice": "metrics.train.dice_mean"},
-        )
+        scalars["dice"] = "metrics.train.dice_mean"
         profile_options.setdefault(
             "phase_scalars",
             {
-                "train": {"loss": "train.loss", "dice": "metrics.train.dice_mean"},
+                "train": scalars,
                 "validation": {
-                    "loss": "validation.loss",
+                    "loss": "metrics.validation.loss",
+                    "last_batch_loss": "validation.loss",
                     "dice": "metrics.validation.dice_mean",
                     "iou": "metrics.validation.iou_mean",
                 },

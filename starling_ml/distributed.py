@@ -45,6 +45,8 @@ class DistributedModel(Module):
 def distributed_config(config, device=None):
     """Явно адаптирует standard recipe; исходный словарь остаётся неизменным."""
     from copy import deepcopy
+    if "optimizer_d" in config["modules"]:
+        raise ValueError("DDP для GAN требует синхронизации обеих моделей")
     result = deepcopy(config)
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     result["constants"]["device"] = device or (f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
