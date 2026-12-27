@@ -9,6 +9,7 @@ from torch.nn.parallel import DistributedDataParallel
 from starling_ml import get_config, launch
 from starling_ml.distributed import distributed_session, gather
 from starling_ml.modules.control.weights import MetricAdaptiveWeights
+from starling_ml.modules.detection import DetectionMetrics
 from starling_ml.modules.metrics.detection import SegmentationDetectionMetrics
 from starling_ml.modules.metrics.objective import ObjectiveMetric
 from starling_ml.modules.metrics.segmentation import SegmentationMetrics
@@ -43,6 +44,24 @@ def update(index, ids, distributed):
     loss.backward()
     optimizer.step()
     return loss.detach(), raw.weight.grad, raw.weight.detach()
+
+
+def check_tied_scores(rank, world):
+    target = dict(labels=torch.tensor([0]), boxes=torch.tensor([[0., 0., 1., 1.]]))
+    empty = {k: v[:0] for k, v in target.items()}
+    pred = dict(target, scores=torch.tensor([0.8]))
+    ctx = {}
+    metric = DetectionMetrics(ctx)
+    metric.setup("pred", "truth", 1)
+    metric._emit = lambda *a, **k: None
+    for truth in ([empty, empty, target], [target]):
+        metric.reaction("validation_start")
+        ctx["truth"] = truth[rank::world]
+        ctx["pred"] = [pred] * len(ctx["truth"])
+        if ctx["truth"]:
+            metric()
+        metric.reaction("validation_end")
+        torch.testing.assert_close(ctx["metrics.validation.map"], 1 / len(truth))
 
 
 def check_phase(ids, size):
@@ -96,6 +115,7 @@ if __name__ == "__main__":
     distributed = "WORLD_SIZE" in os.environ
     with distributed_session("gloo") if distributed else nullcontext(0) as rank:
         world = dist.get_world_size() if distributed else 1
+        check_tied_scores(rank, world)
         ids = torch.arange(5)
         for index in range(6):
             expected = update(index, ids, False)
