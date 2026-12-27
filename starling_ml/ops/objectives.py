@@ -85,6 +85,11 @@ class MixedObjective:
     mode: str = "sum"
 
     @property
+    def stats(self):
+        # Тот же порядок, что у value. Знаменатели слагаемых независимы.
+        return tuple(x for _, obj in self.terms for x in obj.stats)
+
+    @property
     def external_scalar(self):
         return any(obj.external_scalar for _, obj in self.terms)
 

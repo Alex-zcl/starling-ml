@@ -1,6 +1,11 @@
 """Накопительные segmentation-метрики для произвольной фазы."""
 
+import torch
+import torch.distributed as dist
+
 from ...core.module import Module
+from ...distributed import collective_device, global_sum
+from ...ops.objectives import divide
 from ...ops.metrics import metrics_from_stats, multiclass_stats, multilabel_stats
 
 
@@ -24,7 +29,9 @@ class SegmentationMetrics(Module):
         finalize_on="validation_end",
         valid_mask=None,
         ignore_index=-100,
+        image_iou=None,
     ):
+        self.image_iou = image_iou
         self.valid_mask, self.ignore_index = valid_mask, ignore_index
         self.num_classes = int(num_classes)
         self.prediction = prediction
@@ -40,6 +47,7 @@ class SegmentationMetrics(Module):
     def reset(self):
         """Удаляет накопленные counters, не меняя опубликованные метрики."""
         self.tp = self.fp = self.fn = self.tn = None
+        self.image_sum = self.image_count = None
 
     def __call__(self):
         logits = self.context[self.prediction].detach()
@@ -47,11 +55,24 @@ class SegmentationMetrics(Module):
 
         mask = self.context[self.valid_mask] if self.valid_mask else None
         if self.mode in {"multilabel", "binary"}:
-            stats = multilabel_stats(logits, target, self.threshold, mask, self.ignore_index)
+            stats = multilabel_stats(logits, target, self.threshold, mask, self.ignore_index,
+                                     per_image=bool(self.image_iou))
         elif self.mode == "multiclass":
-            stats = multiclass_stats(logits, target, self.num_classes, mask, self.ignore_index)
+            stats = multiclass_stats(logits, target, self.num_classes, mask, self.ignore_index,
+                                     per_image=bool(self.image_iou))
         else:
             raise ValueError(f"Unknown mode: {self.mode}")
+
+        if self.image_iou:
+            # Пропускаем пары изображение-класс с пустым объединением.
+            tp, fp, fn, _ = stats
+            union = tp + fp + fn
+            if self.image_sum is None:
+                self.image_sum = tp.new_zeros(self.num_classes)
+                self.image_count = tp.new_zeros(self.num_classes)
+            self.image_sum += divide(tp, union).sum(0)
+            self.image_count += (union > 0).sum(0)
+            stats = tuple(value.sum(0) for value in stats)
 
         if self.tp is None:
             self.tp, self.fp, self.fn, self.tn = [value.clone() for value in stats]
@@ -70,20 +91,26 @@ class SegmentationMetrics(Module):
 
     def _publish(self):
         """Записывает tensors и mean-scalars, затем посылает metrics_ready."""
-        import torch
-        import torch.distributed as dist
+        values = [self.tp, self.fp, self.fn, self.tn]
+        if self.image_iou:
+            values.extend((self.image_sum, self.image_count))
         if dist.is_initialized():
-            device = "cuda" if dist.get_backend() == "nccl" else "cpu"
-            stats = torch.zeros(4, self.num_classes, device=device) if self.tp is None else torch.stack((self.tp, self.fp, self.fn, self.tn)).to(device)
-            dist.all_reduce(stats)
-            if stats.sum() == 0:
+            # Отличаем отсутствие батчей от батчей, полностью закрытых маской.
+            stats = torch.zeros(len(values) + 1, self.num_classes, device=collective_device(),
+                                dtype=torch.float32)
+            if self.tp is not None:
+                stats[0] = 1
+                stats[1:] = torch.stack(values)
+            stats = global_sum(stats)
+            if not stats[0, 0]:
                 return
-            values = stats.unbind()
+            values = stats[1:]
         elif self.tp is None:
             return
-        else:
-            values = (self.tp, self.fp, self.fn, self.tn)
-        metrics = metrics_from_stats(*values)
+
+        metrics = metrics_from_stats(*values[:4])
+        if self.image_iou:
+            self.context[self.image_iou] = divide(values[4], values[5])
         for name, value in metrics.items():
             self.context[f"{self.prefix}.{name}"] = value
             self.context[f"{self.prefix}.{name}_mean"] = value.mean().item()
@@ -93,7 +120,10 @@ class SegmentationMetrics(Module):
 
     def state_dict(self):
         # Незавершённое train-окно переживает resume без потери counters.
-        return {key: getattr(self, key) for key in ("tp", "fp", "fn", "tn")}
+        keys = ["tp", "fp", "fn", "tn"]
+        if self.image_iou:
+            keys.extend(("image_sum", "image_count"))
+        return {key: getattr(self, key) for key in keys}
 
     def load_state_dict(self, state):
         for key, value in state.items():

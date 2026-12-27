@@ -48,10 +48,14 @@ def global_max(value):
     return _reduce(value, dist.ReduceOp.MAX)
 
 
+def collective_device():
+    """Устройство для счётчиков и флагов, у которых нет входного тензора."""
+    return "cuda" if _active() and dist.get_backend() == "nccl" else "cpu"
+
+
 def _flags(value, op):
     if isinstance(value, bool):
-        device = "cuda" if _active() and dist.get_backend() == "nccl" else "cpu"
-        return bool(_reduce(torch.tensor(value, device=device), op))
+        return bool(_reduce(torch.tensor(value, device=collective_device()), op))
     return _reduce(value.bool(), op)
 
 
@@ -156,10 +160,6 @@ def distributed_config(config, device=None):
 
     if "optimizer_d" in config["modules"]:
         raise ValueError("DDP для GAN требует синхронизации обеих моделей")
-    if any(
-        m["class"].endswith(".SegmentationDetectionMetrics") for m in config["modules"].values()
-    ):
-        raise ValueError("SegmentationDetectionMetrics пока считает только локальные значения")
     result = deepcopy(config)
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     result["constants"]["device"] = device or (

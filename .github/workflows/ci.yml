@@ -45,7 +45,7 @@ jobs:
       - name: Install CPU dependencies
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e .
+          python -m pip install -e '.[detection]'
       - name: Compare loss and gradients with one batch
         run: python examples/check_ddp.py
       - name: Run the standard training pipeline on two processes
@@ -53,6 +53,9 @@ jobs:
 
       - name: Check uneven validation and buffers
         run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_partition.py
+
+      - name: Check distributed objectives and metrics
+        run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_metrics.py
 
   package:
     runs-on: ubuntu-latest
