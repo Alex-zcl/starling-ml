@@ -14,6 +14,9 @@ def monitoring_profile(
     train_total=None,
     clearml_project="Starling ML",
     clearml_task=None,
+    clearml_task_id=None,
+    upload_models=False,
+    upload_checkpoints=False,
 ):
     """Создаёт независимый monitoring-фрагмент.
 
@@ -104,11 +107,22 @@ def monitoring_profile(
         }
 
     if "clearml" in selected:
+        # Строка по-прежнему задаёт имя новой задачи. Объект не покидает процесс.
+        if clearml_task is not None and not isinstance(clearml_task, str):
+            if clearml_task_id is not None:
+                raise ValueError("Укажите только один ClearML Task")
+            clearml_task_id = clearml_task.id
+            clearml_task = None
+        if clearml_task_id is not None and not isinstance(clearml_task_id, str):
+            raise ValueError("Нужен строковый ID ClearML Task")
         modules["clearml_logger"] = {
             "class": "starling_ml.integrations.clearml.ClearMLLogger",
             "params": {
                 "project_name": clearml_project,
                 "task_name": clearml_task or run_name,
+                "task_id": clearml_task_id,
+                "upload_models": upload_models,
+                "upload_checkpoints": upload_checkpoints,
                 "scalars": scalars,
                 "phase_scalars": phase_scalars,
             },
