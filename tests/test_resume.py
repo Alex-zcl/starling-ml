@@ -90,12 +90,11 @@ class ResumeTests(unittest.TestCase):
                             e.modules[name].state_dict(), full.modules[name].state_dict()
                         )
                     for name in ("model", "optimizer", "batch"):
-                        torch.testing.assert_close(
-                            e.modules[name].state_dict(),
-                            full.modules[name].state_dict(),
-                            rtol=0,
-                            atol=0,
-                        )
+                        actual = e.modules[name].state_dict()
+                        expected = full.modules[name].state_dict()
+                        if name == "batch":
+                            self.assertEqual(actual.pop("dataset_id"), expected.pop("dataset_id"))
+                        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
                     self.assertEqual(e.context.data["run.validation_index"], 3)
 
     def test_extend_completed_run(self):

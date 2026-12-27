@@ -15,7 +15,7 @@ import torch.distributed as dist
 import yaml
 
 from ..distributed import is_main_process
-from .rng import capture_rng
+from .rng import capture_rng, preserve_rng
 from .state import merge_state, split_state
 
 
@@ -48,10 +48,11 @@ def _portable(value):
 
 
 def _write_parts(directory, snapshot, scopes, config):
+    rng = capture_rng()
     modules = snapshot()
     layout = scopes(modules)
     shared, local = split_state(modules, layout)
-    torch.save(dict(modules=local, rank=rank(), **capture_rng()), directory / f"rank_{rank()}.pt")
+    torch.save(dict(modules=local, rank=rank(), **rng), directory / f"rank_{rank()}.pt")
     if is_main_process():
         torch.save(shared, directory / "shared.pt")
         # Не сериализуем живые объекты и не публикуем секреты из параметров.
@@ -170,6 +171,7 @@ def _publish(temp, target, step, layout, experiment_id, keep):
     return target
 
 
+@preserve_rng()
 def save_v2(snapshot, scopes, path, step, config=None, *, experiment_id=None, keep=None):
     if keep is not None and (type(keep) is not int or keep < 1):
         raise ValueError("keep должен быть положительным")

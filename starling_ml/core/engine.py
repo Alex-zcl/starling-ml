@@ -55,6 +55,7 @@ class Engine:
         self.source_config = self.config
         self._dispatching = False
         self._opened = []
+        self._ready_callbacks = []
         self._closed = False
         self._is_setup = False
         self._build_modules()
@@ -81,6 +82,9 @@ class Engine:
                 module.setup(**params)
             for module in self.modules.values():
                 module.ready()
+            # Состояние загружается после инициализации всех генераторов и ресурсов.
+            for callback in self._ready_callbacks:
+                callback()
         except BaseException as error:
             self._close(error)
             raise
@@ -186,6 +190,7 @@ class Engine:
             module._emit = self.signal
             module._after_signals = self._after.append
             module._params = cfg.get("params", {})
+            module._after_ready = self._ready_callbacks.append
             module._after_settled = self._settled.append
             module._source_config = lambda: self.source_config
             module._scopes = self.checkpoint_scopes

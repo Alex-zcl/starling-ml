@@ -66,6 +66,9 @@ class LoadCheckpoint(Module):
         self.path = str(path)
 
     def ready(self):
+        self._after_ready(self._load)
+
+    def _load(self):
         import torch.distributed as dist
         from ...checkpoint import read_checkpoint, restore_rng
 
