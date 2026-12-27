@@ -1,0 +1,44 @@
+import unittest
+
+import torch
+
+from starling_ml import analyze_config, get_config
+from starling_ml.distributed import distributed_config
+from starling_ml.modules.optimization import OptimizationManager
+
+
+class MultipleModels(unittest.TestCase):
+    def test_ddp_owners(self):
+        config = distributed_config(get_config("gan"), device="cpu")
+        report = analyze_config(config)
+        self.assertTrue(report.ok, str(report))
+        for model, optimizer in (("model", "optimizer"), ("discriminator", "optimizer_d")):
+            key = model + ".instance"
+            name = next(n for n, c in config["contracts"].items() if key in c.get("creates", []))
+            self.assertTrue(config["modules"][name]["class"].endswith(".DistributedModel"))
+            self.assertLess(report.setup_order.index(name), report.setup_order.index(optimizer))
+        teacher = distributed_config(get_config("distillation"))
+        self.assertEqual(teacher["modules"]["teacher_device"]["params"]["output"], "teacher.instance")
+
+    def test_scaler_skip_and_recover(self):
+        model = torch.nn.Linear(2, 1)
+        ctx = {"count": 1}
+        manager = OptimizationManager(ctx)
+        events = []
+        manager._emit = lambda name, **k: events.append(name)
+        manager.setup(model, amp=True, fail_on_nonfinite=False, normalizer="count")
+        old = model.weight.detach().clone()
+        scale = manager.scaler.get_scale()
+        hook = model.weight.register_hook(lambda grad: torch.full_like(grad, torch.inf))
+        ctx["train.loss"] = model(torch.ones(1, 2)).sum()
+        manager()
+        hook.remove()
+        self.assertEqual(events, [])
+        self.assertTrue(ctx["optim.main.skipped"])
+        self.assertEqual(ctx["optim.main.step"], 0)
+        self.assertLess(manager.scaler.get_scale(), scale)
+        torch.testing.assert_close(model.weight, old)
+        ctx["train.loss"] = model(torch.ones(1, 2)).sum()
+        manager()
+        self.assertEqual(events, ["optimizer_step"])
+        self.assertFalse(torch.equal(model.weight, old))

@@ -158,22 +158,36 @@ def distributed_config(config, device=None):
     """Явно адаптирует standard recipe; исходный словарь остаётся неизменным."""
     from copy import deepcopy
 
-    if "optimizer_d" in config["modules"]:
-        raise ValueError("DDP для GAN требует синхронизации обеих моделей")
     result = deepcopy(config)
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     result["constants"]["device"] = device or (
         f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu"
     )
-    result["modules"]["device"]["params"]["output"] = "model.placed"
-    result["contracts"]["device"]["creates"] = ["model.placed"]
-    result["modules"]["ddp"] = {
-        "class": "starling_ml.distributed.DistributedModel",
-        "params": dict(model="$ctx:model.placed", output="model.instance"),
+    modules, contracts = result["modules"], result["contracts"]
+    # Обёртка сохраняет публичный ключ сети. Teacher без оптимизатора не трогаем.
+    trained = {
+        spec["params"]["model"]
+        for spec in modules.values()
+        if spec["class"].endswith((".OptimizationManager", ".Adam"))
     }
-    result["contracts"]["ddp"] = dict(
-        reads=["model.placed"], mutates=["model.placed"], creates=["model.instance"]
-    )
+    for name, spec in list(modules.items()):
+        if not spec["class"].endswith(".PrepareModel"):
+            continue
+        output = spec["params"].get("output", "model.instance")
+        if "$ctx:" + output not in trained:
+            continue
+        placed = output.removesuffix(".instance") + ".placed"
+        wrapper = "ddp" if name == "device" else name + "_ddp"
+        if wrapper in modules:
+            raise ValueError(f"Модуль {wrapper} уже существует")
+        spec["params"]["output"] = placed
+        contracts[name]["creates"] = [placed]
+        modules[wrapper] = {
+            "class": "starling_ml.distributed.DistributedModel",
+            "params": dict(model="$ctx:" + placed, output=output),
+        }
+        contracts[wrapper] = dict(reads=[placed], mutates=[placed], creates=[output])
+
     # Внешний DataLoader отвечает за свой sampler. Явное False оставляет
     # предварительно разбитый dataset без второго разбиения.
     for name in ("batch", "validation_batch"):

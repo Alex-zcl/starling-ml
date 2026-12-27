@@ -57,6 +57,9 @@ jobs:
       - name: Check distributed objectives and metrics
         run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_metrics.py
 
+      - name: Check GAN, multiple outputs and AMP overflow
+        run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_models.py
+
   package:
     runs-on: ubuntu-latest
     steps:

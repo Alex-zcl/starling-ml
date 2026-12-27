@@ -5,6 +5,7 @@ import torch
 import torch.distributed as dist
 from ..core.module import Module
 from ..core.validation import count
+from ..distributed import global_all, global_mean
 from ..ops.objectives import objective_for, stable
 
 
@@ -46,7 +47,7 @@ class OptimizationManager(Module):
             partial,
         )
         self.distributed = distributed
-        self.amp = bool(amp and torch.cuda.is_available())
+        self.amp = bool(amp)
         self.clip_grad_norm, self.fail_on_nonfinite = clip_grad_norm, fail_on_nonfinite
         self.fail_on_missing_grad = fail_on_missing_grad
         if hasattr(optimizer, "step") and not isinstance(optimizer, type):
@@ -59,7 +60,9 @@ class OptimizationManager(Module):
             parameters = model.parameters()
             if parameter_groups is not None:
                 # Параметр принадлежит ровно одной группе; regex не используется скрыто.
-                named = dict(model.named_parameters())
+                # Имена в конфиге остаются такими же, как до обёртки DDP.
+                raw = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+                named = dict(raw.named_parameters())
                 used = set()
                 parameters = []
                 for spec in parameter_groups:
@@ -78,7 +81,8 @@ class OptimizationManager(Module):
                 if missing:
                     warnings.warn(f"Параметры вне оптимизатора {prefix}: {missing}", stacklevel=2)
             self.optimizer = cls(parameters, **kwargs)
-        self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
+        device = self.optimizer.param_groups[0]["params"][0].device.type
+        self.scaler = torch.amp.GradScaler(device, enabled=self.amp)
         self.micro_step = 0
         self.optimizer_step = 0
         self.pending_count = 0
@@ -142,26 +146,35 @@ class OptimizationManager(Module):
             self.scaler.scale(loss).backward()
         else:
             loss = self.pending / self.pending_count
+            if self.distributed:
+                loss = global_mean(loss)
         self.scaler.unscale_(self.optimizer)
         parameters = self._parameters()
         norms = [p.grad.detach().float().norm() for p in parameters if p.grad is not None]
-        if not norms and self.fail_on_missing_grad:
+        has_grad = global_all(bool(norms)) if self.distributed else bool(norms)
+        if not has_grad and self.fail_on_missing_grad:
             raise RuntimeError("Loss has no gradients for optimizer parameters")
         norm = torch.stack(norms).norm() if norms else torch.tensor(0.0)
         self.context[f"{self.prefix}.grad_norm"] = float(norm.cpu())
         finite = bool(torch.isfinite(norm))
+        # Все участники решают, можно ли менять параметры, до первого step().
+        if self.distributed:
+            finite = global_all(finite)
         if not finite and self.fail_on_nonfinite:
             raise FloatingPointError("Non-finite gradient norm")
-        skipped = not finite
-        if finite:
+        skipped = not finite or not has_grad
+        if not skipped:
             if self.clip_grad_norm is not None:
                 torch.nn.utils.clip_grad_norm_(parameters, float(self.clip_grad_norm))
-            old_scale = self.scaler.get_scale()
             self.scaler.step(self.optimizer)
             self.scaler.update()
-            skipped = self.scaler.get_scale() < old_scale
         elif self.amp:
-            self.scaler.update()
+            # При локальном переполнении даже процессы с конечными градиентами
+            # пропускают обновление и используют одинаковый следующий масштаб.
+            scale = self.scaler.get_scale()
+            if not finite:
+                scale *= self.scaler.get_backoff_factor()
+            self.scaler.update(new_scale=scale)
         self.optimizer.zero_grad(set_to_none=True)
         self.pending = None
         self.pending_count = 0

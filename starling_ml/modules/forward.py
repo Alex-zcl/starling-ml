@@ -57,10 +57,10 @@ class Forward(Module):
         with torch.set_grad_enabled(self.grad), autocast:
             model = self.model
             # При разной длине валидации нельзя вызывать коллективные операции DDP.
-            if not self.training and not self.grad and isinstance(
-                model, torch.nn.parallel.DistributedDataParallel
-            ):
-                model = model.module
+            # Через замороженный дискриминатор нужен только градиент по входу.
+            if isinstance(model, torch.nn.parallel.DistributedDataParallel):
+                if not self.grad or not any(p.requires_grad for p in model.parameters()):
+                    model = model.module
             result = model(*args, **kwargs)
 
         if self.outputs:
