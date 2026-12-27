@@ -63,6 +63,9 @@ jobs:
       - name: Check controlled stop, single writer and failing worker
         run: python examples/check_control.py
 
+      - name: Compare all standard recipes with a single process
+        run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
+
   package:
     runs-on: ubuntu-latest
     steps:
