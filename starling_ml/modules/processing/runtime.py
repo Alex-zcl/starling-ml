@@ -138,8 +138,13 @@ class Seed(Module):
 class PrepareModel(Module):
     """Выходная ссылка гарантирует device placement до создания optimizer."""
 
-    def setup(self, model, output="model.instance", device="cpu"):
+    def setup(self, model, output="model.instance", device="cpu", save_weights=True):
+        self.save_weights = save_weights
         self.context[output] = model.to(device)
+
+    def state_dict(self):
+        # При DDP ссылка на размещённую модель указывает на объект исходной фабрики.
+        return super().state_dict() if self.save_weights else {}
 
 
 class AddNoise(Module):

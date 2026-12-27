@@ -5,6 +5,14 @@ test_setup_context_reference_requires_read_permission (test_core.PipelineTests.t
 test_shipped_demo_config_is_valid (test_core.PipelineTests.test_shipped_demo_config_is_valid) ... ok
 test_step_driven_validation (test_core.PipelineTests.test_step_driven_validation) ... ok
 test_zero_steps_finish_immediately (test_core.PipelineTests.test_zero_steps_finish_immediately) ... ok
+test_ddp_owners (test_ddp_models.MultipleModels.test_ddp_owners) ... ok
+test_factory_owns_distributed_weights (test_ddp_models.MultipleModels.test_factory_owns_distributed_weights) ... ok
+test_scaler_skip_and_recover (test_ddp_models.MultipleModels.test_scaler_skip_and_recover) ... ok
+test_bad_value_with_finite_derivative_drops_window (test_decisions.DecisionTests.test_bad_value_with_finite_derivative_drops_window) ... ok
+test_external_scalar_needs_normalizer_in_exact (test_decisions.DecisionTests.test_external_scalar_needs_normalizer_in_exact) ... ok
+test_group_closed_only_if_owned_on_error (test_decisions.DecisionTests.test_group_closed_only_if_owned_on_error) ... ok
+test_reads_current_value (test_distributed.LocalOperations.test_reads_current_value) ... ok
+test_without_group (test_distributed.LocalOperations.test_without_group) ... ok
 test_full_demo (test_examples.CommandLineExamples.test_full_demo) ... ok
 test_passengers (test_examples.CommandLineExamples.test_passengers) ... ok
 test_steps_override (test_examples.CommandLineExamples.test_steps_override) ... ok
@@ -22,6 +30,9 @@ test_lazy_imports (test_integrations.IntegrationImportTests.test_lazy_imports) .
 test_nnunet_predictor_is_initialized_once (test_integrations.IntegrationImportTests.test_nnunet_predictor_is_initialized_once) ... ok
 test_smp_wrapper_calls_create_model (test_integrations.IntegrationImportTests.test_smp_wrapper_calls_create_model) ... ok
 test_transformers_wrapper_uses_selected_auto_class (test_integrations.IntegrationImportTests.test_transformers_wrapper_uses_selected_auto_class) ... ok
+test_borrowed_group (test_launcher.LaunchTests.test_borrowed_group) ... ok
+test_local (test_launcher.LaunchTests.test_local) ... ok
+test_mapping (test_launcher.LaunchTests.test_mapping) ... ok
 test_3d_and_generalized_dice_have_gradients (test_losses.OverlapTests.test_3d_and_generalized_dice_have_gradients) ... ok
 test_class_weight_is_applied_after_per_class_dice (test_losses.OverlapTests.test_class_weight_is_applied_after_per_class_dice) ... ok
 test_constant_channel_weight_inside_stats_cancels (test_losses.OverlapTests.test_constant_channel_weight_inside_stats_cancels) ... ok
@@ -47,6 +58,11 @@ test_fixed_diffusion_draws (test_objectives_v05.PreflightTests.test_fixed_diffus
 test_loss_contracts (test_objectives_v05.PreflightTests.test_loss_contracts) ... ok
 test_strict_counters (test_objectives_v05.PreflightTests.test_strict_counters) ... ok
 test_accumulation_sets_did_step_only_on_real_update (test_optimization.OptimizationTests.test_accumulation_sets_did_step_only_on_real_update) ... ok
+test_sources (test_partition.AdaptationTests.test_sources) ... ok
+test_exact_validation (test_partition.PartitionTests.test_exact_validation) ... ok
+test_train_and_cursor (test_partition.PartitionTests.test_train_and_cursor) ... ok
+test_empty_phase (test_phase_metrics.PhaseMetrics.test_empty_phase) ... ok
+test_global_and_per_image_iou (test_phase_metrics.PhaseMetrics.test_global_and_per_image_iou) ... ok
 test_permission_error_preserves_cursor_and_data (test_resume.BatchTests.test_permission_error_preserves_cursor_and_data) ... ok
 test_resize_class_masks (test_resume.BatchTests.test_resize_class_masks) ... ok
 test_changed_batch_size (test_resume.ResumeTests.test_changed_batch_size) ... ok
@@ -140,7 +156,7 @@ test_self_reference_is_invalid_before_setup (test_v05_regressions.ValidationTest
 test_separate_mutation_and_replacement (test_v05_regressions.ValidationTests.test_separate_mutation_and_replacement) ... ok
 
 ----------------------------------------------------------------------
-Ran 140 tests in 16.851s
+Ran 156 tests in 21.021s
 
 OK
 step=1 phase=train loss=1.1607

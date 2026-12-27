@@ -42,3 +42,18 @@ class MultipleModels(unittest.TestCase):
         manager()
         self.assertEqual(events, ["optimizer_step"])
         self.assertFalse(torch.equal(model.weight, old))
+
+    def test_factory_owns_distributed_weights(self):
+        from unittest.mock import patch
+        from starling_ml import Engine
+
+        cfg = distributed_config(get_config("classification"), "cpu")
+        with (patch("torch.distributed.is_initialized", return_value=True),
+              patch("torch.distributed.get_world_size", return_value=2),
+              patch("torch.distributed.get_rank", return_value=0),
+              patch("torch.nn.parallel.DistributedDataParallel", side_effect=lambda model, **kw: model),
+              Engine(cfg) as engine):
+            state = engine.setup().state_dict()
+        self.assertTrue(state["model"]["model.raw"])
+        self.assertEqual(state["device"], {})
+        self.assertEqual(state["ddp"], {})

@@ -12,6 +12,7 @@ import torch
 import torch.distributed as dist
 
 from starling_ml import Module, compose, get_config, get_experiment_config, launch, module_fragment
+from starling_ml.checkpoint import read_checkpoint
 from starling_ml.distributed import distributed_session, gather, is_main_process
 from starling_ml.modules.optimization import OptimizationManager
 
@@ -101,6 +102,10 @@ def check_logging(directory):
     assert all(not row.any() for row in totals[1:])
     path = Path(directory)
     assert len(list(path.glob("state-*.pt"))) == len(totals)
+    if dist.is_initialized():
+        state = read_checkpoint(path / f"state-{dist.get_rank()}.pt")["modules"]
+        assert state["model"]["model.raw"] and not state["device"] and not state["ddp"]
+        assert state["batch"]["rank"] == dist.get_rank()
     assert len((path / "experiment/experiment.log").read_text().splitlines()) == 3
 
 

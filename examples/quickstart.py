@@ -1,4 +1,4 @@
-"""Стандартный запуск 0.5 с консолью, tqdm, текстом и TensorBoard."""
+"""Стандартный запуск 0.6 с консолью, tqdm, текстом и TensorBoard."""
 
 from starling_ml import Engine, get_experiment_config, analyze_config
 

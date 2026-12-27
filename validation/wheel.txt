@@ -1,12 +1,8 @@
-Starling ML 0.5.0
-Python 3.12.16, PyTorch 2.8.0+cpu
-PASS  python -m build --no-isolation
-PASS  starling_ml-0.5.0-py3-none-any.whl
-PASS  starling_ml-0.5.0.tar.gz
-PASS  pip install --no-deps --no-index --target в отдельный каталог
-PASS  Путь импорта из установленного пакета вне проекта
-PASS  starling_ml.__version__ == importlib.metadata.version("starling-ml") == "0.5.0"
-PASS  15 стандартных конфигураций по два шага
+Starling ML 0.6.0
+Python 3.12.16, PyTorch 2.16.0+cpu
+PASS  starling_ml-0.6.0-py3-none-any.whl
+PASS  Установка pip --no-deps --no-index --target в отдельный каталог
+PASS  Проверены путь импорта и версия в metadata и starling_ml.__version__
 PASS  python -m starling_ml --recipe classification --steps 2
-PASS  starling-ml --recipe segmentation_validation --steps 2
-PASS  Проверка модулей в wheel и примеров, YAML, тестов и документации в sdist
+PASS  starling-ml --recipe classification --steps 2
+PASS  Два шага launch для каждого STANDARD_CONFIGS и конечное значение optim.main.loss

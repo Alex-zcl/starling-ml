@@ -1,4 +1,4 @@
-# Возможности и границы 0.5.0
+# Возможности и границы 0.6.0
 
 | Область | Реализовано | Что подтверждено / что остаётся |
 |---|---|---|
@@ -14,7 +14,7 @@
 | Contrastive | symmetric InfoNCE, две views, optional global negatives | local CPU; global negatives требует равных rank batches, multi-rank не проверен |
 | Distillation | KL temperature, teacher detach, EMA module | synthetic CPU; task-specific teacher preprocessing остаётся в config |
 | RL | categorical policy, PPO clipped objective, GAE, replay, Gymnasium boundary | contextual bandit recipe и GAE test; нет проверенного полного PPO rollout training loop |
-| DDP | wrapper, sampler partition, stats all-reduce, metrics aggregation, per-rank checkpoints | базовая проверка Gloo на двух процессах в CI. GPU/NCCL не проверены |
+| DDP | wrapper, sampler partition, stats all-reduce, metrics aggregation, per-rank checkpoints | обучение, метрики, GAN, сбой процесса и журналы с Gloo на двух процессах в CI. GPU/NCCL не проверены |
 | Независимые эксперименты | spawn launcher, отдельный cwd/config/checkpoint | два процесса CPU проверены; devices/seed задаёт config |
 | Resume | model/optimizer/scaler/modules/RNG + встроенный batch cursor | точное CPU совпадение с непрерывным запуском; arbitrary multi-worker data stream/env state не гарантируется |
 
@@ -29,16 +29,12 @@ Wrappers с **kwargs передают параметры upstream библиот
 
 ## Ограничения распределённого запуска
 
-Все ranks должны использовать согласованные configs и число optimizer steps.
-Train BatchSource отбрасывает хвост длиной меньше world_size и не дублирует samples.
-Для validation используйте отдельный finite source без padding; collectives метрик
-должны выполняться после окончания окна на каждом rank. DDP forward не синхронизирует
-buffers: для BatchNorm требуется собственная явно выбранная политика.
-EarlyStopping синхронизирует stop; произвольный пользовательский stop-сигнал следует
-посылать согласованно на всех ranks. Console, tqdm, текстовый журнал, TensorBoard и ClearML пишут только на rank 0.
-В стандартном рецепте каждый процесс проходит полную валидацию, о чём сообщает distributed_config.
-GAN и локальные SegmentationDetectionMetrics при такой адаптации отклоняются. Checkpoint paths должны
-содержать {rank}; восстановление предполагает прежний world size и dataset length.
+На одной машине `launch` адаптирует стандартный рецепт. Каждый процесс хранит
+полную копию обучаемой сети. Нужен одинаковый порядок общих шагов. Валидация
+допускает разное число батчей. Буферы модели копируются с процесса 0 перед
+валидацией, статистики BatchNorm при обучении остаются локальными.
+Внешние источники отвечают за разбиение. Сохраняйте в пути снимка `{rank}`.
+Примеры приведены в [руководстве по переходу](MIGRATION.md).
 
 ## Предоставление production recipe
 

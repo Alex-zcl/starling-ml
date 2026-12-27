@@ -192,6 +192,8 @@ def distributed_config(config, device=None):
         if wrapper in modules:
             raise ValueError(f"Модуль {wrapper} уже существует")
         spec["params"]["output"] = placed
+        if str(spec["params"]["model"]).startswith("$ctx:"):
+            spec["params"]["save_weights"] = False
         contracts[name]["creates"] = [placed]
         modules[wrapper] = {
             "class": "starling_ml.distributed.DistributedModel",
