@@ -11,7 +11,7 @@
 | Diffusion | DDPM noise process, epsilon/sample/v targets, scheduler/model adapters | два шага Diffusers UNet2DModel. Обучение с текстовым условием не проверялось |
 | GAN | два optimizer, detach, freeze/unfreeze, non-saturating BCE | synthetic CPU recipe; advanced GAN regularization не включена |
 | Detection/instance | ragged collate, query model, Hungarian matching, class/box/mask loss | synthetic training; AP при одном IoU threshold; это не COCO mAP и не полный DETR/Mask R-CNN |
-| Contrastive | symmetric InfoNCE, две views, optional global negatives | local CPU; global negatives требует равных rank batches, multi-rank не проверен |
+| Contrastive | Симметричный InfoNCE, две проекции, общие отрицательные примеры по выбору | На двух процессах CPU проверено совпадение loss с общим батчем при `global_negatives=True`. Для этого режима нужны локальные батчи одинаковой длины |
 | Distillation | KL temperature, teacher detach, EMA module | synthetic CPU; task-specific teacher preprocessing остаётся в config |
 | RL | categorical policy, PPO clipped objective, GAE, replay, Gymnasium boundary | contextual bandit recipe и GAE test; нет проверенного полного PPO rollout training loop |
 | DDP | wrapper, sampler partition, stats all-reduce, metrics aggregation, per-rank checkpoints | обучение, метрики, GAN, сбой процесса и журналы с Gloo на двух процессах в CI. GPU/NCCL не проверены |
