@@ -51,6 +51,8 @@ class Engine:
         self.modules = {}
         self._events = deque()
         self._after = deque()
+        self._settled = deque()
+        self.source_config = self.config
         self._dispatching = False
         self._opened = []
         self._closed = False
@@ -163,6 +165,9 @@ class Engine:
                     # Например, принимаем решение об остановке после всех метрик.
                     callback = self._after.popleft()
                     callback()
+                elif self._settled:
+                    # Наблюдатели видят итог всех зависимых событий и отложенных решений.
+                    self._settled.popleft()()
                 else:
                     return
             raise RuntimeError(f"Слишком длинная цепочка сигналов: {list(recent)}")
@@ -170,6 +175,7 @@ class Engine:
             self._dispatching = False
             self._events.clear()
             self._after.clear()
+            self._settled.clear()
 
     def _build_modules(self):
         """Создаёт лёгкие Python-обёртки до тяжёлого setup."""
@@ -180,6 +186,8 @@ class Engine:
             module._emit = self.signal
             module._after_signals = self._after.append
             module._params = cfg.get("params", {})
+            module._after_settled = self._settled.append
+            module._source_config = lambda: self.source_config
             module._scopes = self.checkpoint_scopes
             module._snapshot = self.state_dict
             module._restore = self.load_state_dict

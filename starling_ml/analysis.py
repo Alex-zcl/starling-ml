@@ -116,6 +116,7 @@ def _analyze(config, *, metadata=None, batch=None, check=True):
     dependencies = {}
     weights = {}
     resolved = {}
+    manager = None
     for name, spec in modules.items():
         if (
             not isinstance(name, str)
@@ -135,6 +136,10 @@ def _analyze(config, *, metadata=None, batch=None, check=True):
             add("error", "MODULE_KEY", name, f"Неизвестный параметр модуля {key}.")
         params = _resolve_constants(spec.get("params", {}), constants)
         resolved[name] = params
+        if spec["class"].endswith(".CheckpointManager"):
+            if manager is not None:
+                add("error", "DUPLICATE_CHECKPOINT", name, f"Уже задан CheckpointManager {manager}")
+            manager = name
         contract = contracts.get(name, {})
         readable = readable_keys(contract)
         for key in readable - set(owners):

@@ -77,3 +77,69 @@ class LoadCheckpoint(Module):
             raise ValueError("Checkpoint module names differ")
         self._restore(state["modules"], strict=False)
         restore_rng(state)
+
+
+class CheckpointManager(Module):
+    """Один план аварийных снимков на эксперимент."""
+
+    checkpoint_scope = "shared"
+
+    def setup(self, directory, every_steps=None, every_minutes=None, keep=2,
+              save_on_exit=True, step_key="run.step"):
+        from math import isfinite
+        from pathlib import Path
+        from time import monotonic
+        from uuid import uuid4
+
+        from ...core.validation import count
+        from ...distributed import is_main_process
+
+        self.directory = Path(directory)
+        self.step_key = step_key
+        self.every = count(every_steps, 1) if every_steps is not None else None
+        self.keep = count(keep, 1)
+        if every_minutes is not None and (not isfinite(every_minutes) or every_minutes <= 0):
+            raise ValueError("every_minutes должен быть положительным")
+        self.interval = every_minutes and every_minutes * 60
+        self.on_exit = save_on_exit
+        self.clock = monotonic
+        self.last_time = self.clock() if is_main_process() else None
+        self.identity = uuid4().hex
+        self.requested = self.ending = self.queued = False
+        self.last_step = None
+
+    def state_dict(self):
+        return {"experiment_id": self.identity}
+
+    def load_state_dict(self, state):
+        self.identity = state["experiment_id"]
+
+    def reaction(self, signal, source=None, **payload):
+        if signal == "checkpoint_requested":
+            self.requested = True
+        if signal in ("step_finalized", "run_end"):
+            self.ending |= signal == "run_end"
+            if not self.queued:
+                self.queued = True
+                self._after_settled(self._save)
+
+    def _save(self):
+        from ...checkpoint.storage import save_v2
+        from ...distributed import global_any, is_main_process
+
+        self.queued = False
+        step = int(self.context[self.step_key])
+        due = self.requested or (self.ending and self.on_exit)
+        if is_main_process():
+            due |= bool(self.every and step > 0 and step % self.every == 0)
+            due |= bool(self.interval and self.clock() - self.last_time >= self.interval)
+        if not global_any(due) or self.last_step == step:
+            return
+
+        path = save_v2(self._snapshot, self._scopes, self.directory / f"step_{step}",
+                       step, self._source_config(), experiment_id=self.identity, keep=self.keep)
+        self.last_step = step
+        self.requested = False
+        if is_main_process():
+            self.last_time = self.clock()
+        self.signal("checkpoint_saved", step=step, path=str(path))
