@@ -107,14 +107,14 @@ class Synchronize(Module):
 
 
 @contextmanager
-def distributed_session(backend=None, timeout_seconds=120):
+def distributed_session(backend=None, timeout_seconds=120, *, device=None, **init):
     """Используйте внутри torchrun; владение process group ограничено контекстом."""
     owned = not dist.is_initialized()
     if owned:
         backend = backend or ("nccl" if torch.cuda.is_available() else "gloo")
         if backend == "nccl":
-            torch.cuda.set_device(int(os.environ.get("LOCAL_RANK", 0)))
-        dist.init_process_group(backend, timeout=timedelta(seconds=timeout_seconds))
+            torch.cuda.set_device(device if device is not None else int(os.environ.get("LOCAL_RANK", 0)))
+        dist.init_process_group(backend, timeout=timedelta(seconds=timeout_seconds), **init)
     try:
         yield dist.get_rank()
     finally:

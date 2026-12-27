@@ -1,10 +1,12 @@
 """torchrun --standalone --nproc-per-node=2 examples/train_distributed.py"""
-from starling_ml import Engine, get_config
-from starling_ml.distributed import distributed_session, distributed_config
+import os
 
-if __name__ == '__main__':
-    with distributed_session() as rank:
-        config = distributed_config(get_config('classification', max_steps=3))
-        engine = Engine(config).run()
-        if rank == 0:
-            print('Completed', engine.context.data['run.step'], 'DDP updates')
+from starling_ml import get_config, launch
+
+
+if __name__ == "__main__":
+    config = get_config("classification", max_steps=2)
+    engine = launch(config)
+    assert engine.context.data["run.step"] == 2
+    if int(os.environ.get("RANK", 0)) == 0:
+        print("Completed 2 updates")
