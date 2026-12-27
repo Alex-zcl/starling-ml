@@ -18,12 +18,15 @@ from starling_ml.modules.optimization import OptimizationManager
 
 
 class Trace(Module):
-    def setup(self, local_stop=False):
+    def setup(self, local_stop=False, stop_on=None):
         self.events = []
         self.local_stop = local_stop
+        self.stop_on = stop_on
 
     def reaction(self, signal, source=None, **data):
         self.events.append(signal)
+        if signal == self.stop_on and is_main_process():
+            self.signal("stop_requested", reason="boundary")
         if (self.local_stop and signal == "metrics_ready" and data["phase"] == "validation"
                 and self.events.count("validation_end") == 2 and is_main_process()):
             self.signal("stop_requested", reason="local")
@@ -53,6 +56,30 @@ def check_stop(local):
     stop = events.index("stop_requested")
     assert events[stop - 1] == "metrics_ready" or events[stop - 1] == "weights_changed"
     assert "step_finalized" in events[stop:]
+
+
+def check_boundary_stop():
+    for event in ("step_finalized", "step_skipped"):
+        cfg = get_config("classification", max_steps=4)
+        cfg["pipeline"][-1]["while"]["max_stalled"] = 2
+        trace = module_fragment("trace", "__main__.Trace", {"stop_on": event})
+        if event == "step_skipped":
+            cfg["modules"]["optimizer"]["params"]["fail_on_nonfinite"] = False
+            cfg = compose(cfg, module_fragment("overflow", "__main__.Overflow",
+                                              contract={"reads": ["model.raw"]}))
+        engine = launch(compose(cfg, trace))
+        events = engine.modules["trace"].events
+        expected = 1 if event == "step_finalized" else 0
+        assert engine.context.data["run.step"] == engine.context.data["optim.main.step"] == expected
+        assert events.count(event) == events.count("stop_requested") == 1
+        assert events[-1] == "run_end"
+
+
+class Overflow(Module):
+    def ready(self):
+        if is_main_process():
+            weight = next(self.context["model.raw"].parameters())
+            weight.register_hook(lambda grad: grad * float("inf"))
 
 
 def check_nonfinite(rank):
@@ -135,5 +162,6 @@ if __name__ == "__main__":
         with distributed_session("gloo") if "WORLD_SIZE" in os.environ else nullcontext(0) as rank:
             check_stop(False)
             check_stop(True)
+            check_boundary_stop()
             check_nonfinite(rank)
             check_logging(sys.argv[2])

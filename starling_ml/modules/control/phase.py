@@ -66,8 +66,14 @@ class PhaseManager(Module):
     def reaction(self, signal, source=None, **payload):
         if signal == "run_started":
             self._start_run()
+            if dist.is_initialized() and not self.completed and not self.context[self.due_key]:
+                self._after_signals(self._advance)
         elif self.completed:
             return
+        elif signal in {"step_finalized", "step_skipped"} and dist.is_initialized():
+            # Запрос мог прийти уже после решения о валидации. Все процессы
+            # проверяют очередь до чтения следующего батча, даже при пропуске.
+            self._after_signals(self._advance)
         elif signal == "run_step_end":
             self._train_step()
         elif signal in {"phase_completed", "validation_completed"}:
@@ -126,6 +132,13 @@ class PhaseManager(Module):
     def _advance(self):
         step = self.context[self.run_step_key]
         finishing = self._finish_requested()
+        if not self.pending_step:
+            if not finishing:
+                return
+            # После валидации новое окно ещё пусто. Повторный обход не нужен.
+            if not self.context[self.step_key]:
+                self._complete_all()
+                return
         periodic = self.validate_every > 0 and step % self.validate_every == 0
         validate = step > 0 and (periodic or (finishing and self.validate_at_end))
         if not validate and not finishing:

@@ -251,6 +251,14 @@ def _validation(config):
     return config
 
 
+def step_events():
+    """Микробатч внутри окна накопления не завершает и не отменяет шаг."""
+    return [
+        {"when": {"condition": "$ctx:optim.main.skipped", "body": [{"signal": "step_skipped"}]}},
+        {"when": {"condition": "$ctx:optim.main.did_step", "body": [{"signal": "step_completed"}]}},
+    ]
+
+
 def _gan(config):
     config["modules"]["dataset"]["params"]["kwargs"]["task"] = "gan"
     config["modules"]["model"]["params"]["kwargs"]["out_features"] = 4
@@ -381,7 +389,5 @@ def _gan(config):
         "optimizer",
         "report_loss",
     ]
-    config["pipeline"][-1]["while"]["body"] = [dict(call=n) for n in names] + [
-        dict(when=dict(condition="$ctx:optim.main.did_step", body=[dict(signal="step_completed")]))
-    ]
+    config["pipeline"][-1]["while"]["body"] = [dict(call=n) for n in names] + step_events()
     return config

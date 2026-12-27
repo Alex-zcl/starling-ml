@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from .recipes import add as add_module, special_config
+from .recipes import add as add_module, special_config, step_events
 
 
 _BASIC = (
@@ -338,10 +338,8 @@ def _training(config, add, body):
             "run.validation_due",
         ],
     )
-    body += [
-        dict(call="optimizer"),
-        dict(when=dict(condition="$ctx:optim.main.did_step", body=[dict(signal="step_completed")])),
-    ]
+    body.append(dict(call="optimizer"))
+    body.extend(step_events())
     # Считаем только итерации подряд без шага. Длительность успешного запуска задаёт max_steps.
     body.insert(0, {"call": "phase"})
     config["pipeline"] = [
