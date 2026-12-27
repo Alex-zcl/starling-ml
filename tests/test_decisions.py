@@ -7,6 +7,20 @@ from starling_ml.modules.optimization import OptimizationManager
 
 
 class DecisionTests(unittest.TestCase):
+    def test_one_reduction_per_set_of_flags(self):
+        model = torch.nn.Linear(2, 1)
+        ctx = {"train.loss": model(torch.ones(1, 2)).sum()}
+        manager = OptimizationManager(ctx)
+        manager.setup(model, accumulation_mode="micro_mean")
+        manager._emit = lambda *a, **k: None
+        path = "starling_ml.modules.optimization."
+        with (patch(path + "dist") as dist, patch(path + "global_mean", side_effect=lambda x: x),
+              patch(path + "global_all", side_effect=lambda flags: flags) as reduce):
+            dist.is_initialized.return_value = True
+            manager()
+        # Вход, значение окна, градиенты. Раньше было шесть отдельных редукций.
+        self.assertEqual([call.args[0].numel() for call in reduce.call_args_list], [3, 3, 2])
+
     def test_bad_value_with_finite_derivative_drops_window(self):
         for mode in ("exact", "micro_mean"):
             model = torch.nn.Linear(2, 1)

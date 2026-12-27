@@ -105,16 +105,28 @@ def check_overflow(device, rank):
     manager = OptimizationManager(ctx)
     manager._emit = lambda *a, **k: None
     manager.setup(model, amp=True, normalizer="count", fail_on_nonfinite=False)
-    old = model.weight.detach().clone()
+    manager.scaler.set_growth_interval(2)
+
+    def update():
+        with torch.autocast(device_type=torch.device(device).type):
+            ctx["train.loss"] = model(torch.ones(1, 2, device=device)).float().mean() / 16
+        manager()
+
+    update()
+    before = [p.detach().clone() for p in model.parameters()]
     scale = manager.scaler.get_scale()
     if rank == 0:
-        model.weight.register_hook(lambda grad: torch.full_like(grad, torch.inf))
-    with torch.autocast(device_type=torch.device(device).type):
-        ctx["train.loss"] = model(torch.ones(1, 2, device=device)).float().mean() / 16
-    manager()
+        hook = model.weight.register_hook(lambda grad: torch.full_like(grad, torch.inf))
+    update()
+    if rank == 0:
+        hook.remove()
     assert ctx["optim.main.skipped"] and not ctx["optim.main.did_step"]
-    assert ctx["optim.main.step"] == 0 and torch.equal(old, model.weight)
+    assert ctx["optim.main.step"] == 1 and torch.equal(before[0], model.weight)
     assert manager.scaler.get_scale() == scale * manager.scaler.get_backoff_factor()
+    update()
+    assert ctx["optim.main.step"] == 2
+    assert manager.scaler.get_scale() == scale * manager.scaler.get_backoff_factor()
+    check_replicas(model, before)
 
 
 if __name__ == "__main__":

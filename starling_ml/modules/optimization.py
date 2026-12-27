@@ -2,9 +2,10 @@
 
 import warnings
 import torch
+import torch.distributed as dist
 from ..core.module import Module
 from ..core.validation import count
-from ..distributed import global_all, global_mean
+from ..distributed import collective_device, global_all, global_mean
 from ..ops.objectives import objective_for, stable
 
 
@@ -112,17 +113,28 @@ class OptimizationManager(Module):
     def _parameters(self):
         return [p for group in self.optimizer.param_groups for p in group["params"]]
 
-    def _all(self, flag):
-        return global_all(flag) if self.distributed else flag
+    def _checks(self, *flags):
+        # Одна редукция для всех условий, известных на этой границе.
+        if not self.distributed or not dist.is_initialized():
+            return flags
+        return global_all(torch.tensor(flags, device=collective_device())).tolist()
 
     def _clear_window(self):
         self.optimizer.zero_grad(set_to_none=True)
         self.pending = None
         self.pending_count = 0
 
-    def _finite_loss(self, loss):
+    def _valid_loss(self, loss, *, require_grad=True):
+        scalar = isinstance(loss, torch.Tensor) and loss.numel() == 1
+        scalar, attached, finite = self._checks(
+            scalar, scalar and loss.requires_grad, scalar and bool(torch.isfinite(loss).all())
+        )
+        if not scalar:
+            raise ValueError("Optimization requires scalar tensor loss")
+        if require_grad and not attached:
+            raise RuntimeError("Loss is detached from optimizer parameters")
         # Даже при конечной производной NaN в значении отменяет всё окно.
-        if self._all(bool(torch.isfinite(loss).all())):
+        if finite:
             return True
         self._clear_window()
         self.context[f"{self.prefix}.skipped"] = True
@@ -134,11 +146,7 @@ class OptimizationManager(Module):
         self.context[f"{self.prefix}.did_step"] = False
         self.context[f"{self.prefix}.skipped"] = False
         loss = self.context[self.loss]
-        if not self._all(isinstance(loss, torch.Tensor) and loss.numel() == 1):
-            raise ValueError("Optimization requires scalar tensor loss")
-        if not self._all(loss.requires_grad):
-            raise RuntimeError("Loss is detached from optimizer parameters")
-        if not self._finite_loss(loss):
+        if not self._valid_loss(loss):
             return
         self.micro_step += 1
         self.pending_count += 1
@@ -164,20 +172,19 @@ class OptimizationManager(Module):
             loss = self.pending / self.pending_count
             if self.distributed:
                 loss = global_mean(loss)
-        if not self._finite_loss(loss):
+        if not self._valid_loss(loss, require_grad=self.accumulation_mode == "exact"):
             return
         if self.accumulation_mode == "exact":
             self.scaler.scale(loss).backward()
         self.scaler.unscale_(self.optimizer)
         parameters = self._parameters()
         norms = [p.grad.detach().float().norm() for p in parameters if p.grad is not None]
-        has_grad = self._all(bool(norms))
+        norm = torch.stack(norms).norm() if norms else torch.tensor(0.0)
+        # Все участники решают, можно ли менять параметры, до первого step().
+        has_grad, finite = self._checks(bool(norms), bool(torch.isfinite(norm)))
         if not has_grad and self.fail_on_missing_grad:
             raise RuntimeError("Loss has no gradients for optimizer parameters")
-        norm = torch.stack(norms).norm() if norms else torch.tensor(0.0)
         self.context[f"{self.prefix}.grad_norm"] = float(norm.cpu())
-        # Все участники решают, можно ли менять параметры, до первого step().
-        finite = self._all(bool(torch.isfinite(norm)))
         if not finite and self.fail_on_nonfinite:
             raise FloatingPointError("Non-finite gradient norm")
         skipped = not finite or not has_grad
@@ -193,6 +200,11 @@ class OptimizationManager(Module):
             if not finite:
                 scale *= self.scaler.get_backoff_factor()
             self.scaler.update(new_scale=scale)
+            if not finite:
+                # Ручная смена масштаба не сбрасывает серию успешных шагов.
+                state = self.scaler.state_dict()
+                state["_growth_tracker"] = 0
+                self.scaler.load_state_dict(state)
         self._clear_window()
         self.context[f"{self.prefix}.skipped"] = skipped
         self.context[f"{self.prefix}.did_step"] = not skipped

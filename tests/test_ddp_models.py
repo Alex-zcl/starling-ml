@@ -97,6 +97,43 @@ class MultipleModels(unittest.TestCase):
         self.assertEqual(events, ["optimizer_step"])
         self.assertFalse(torch.equal(model.weight, old))
 
+    def test_scale_grows_only_after_consecutive_successes(self):
+        model = torch.nn.Linear(1, 1)
+        ctx = {"count": 1}
+        manager = OptimizationManager(ctx)
+        manager._emit = lambda *a, **k: None
+        manager.setup(model, amp=True, fail_on_nonfinite=False, normalizer="count")
+        manager.scaler.set_growth_interval(2)
+        initial = manager.scaler.get_scale()
+        for overflow, expected in ((False, 1), (True, 0.5), (False, 0.5), (False, 1)):
+            if overflow:
+                hook = model.weight.register_hook(lambda grad: grad * torch.inf)
+            ctx["train.loss"] = model(torch.ones(1, 1)).sum()
+            manager()
+            if overflow:
+                hook.remove()
+            self.assertEqual(manager.scaler.get_scale(), initial * expected)
+        self.assertEqual(ctx["optim.main.step"], 3)
+
+    def test_gan_skips_only_the_failed_optimizer(self):
+        from starling_ml import Engine
+
+        for name, updates in (("optimizer_d", 1), ("optimizer", 3)):
+            cfg = get_config("gan", max_steps=2)
+            cfg["modules"][name]["params"].update(amp=True, fail_on_nonfinite=False)
+            engine = Engine(cfg).setup()
+            weight = next(engine.modules[name].model.parameters())
+
+            def overflow_once(grad):
+                hook.remove()
+                return torch.full_like(grad, torch.inf)
+
+            hook = weight.register_hook(overflow_once)
+            ctx = engine.run().context.data
+            self.assertEqual(ctx["run.step"], 2)
+            self.assertEqual(ctx["optim.main.step"], 2)
+            self.assertEqual(ctx["optim.discriminator.step"], updates)
+
     def test_factory_owns_distributed_weights(self):
         from unittest.mock import patch
         from starling_ml import Engine

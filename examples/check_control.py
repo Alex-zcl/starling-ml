@@ -83,6 +83,23 @@ class Overflow(Module):
 
 
 def check_nonfinite(rank):
+    # Неверный вход у одного участника должен остановить обоих до backward.
+    for detached in (False, True):
+        model = torch.nn.Linear(1, 1)
+        ctx = {"count": 1}
+        manager = OptimizationManager(ctx)
+        manager.setup(model, normalizer="count")
+        loss = model(torch.ones(1, 1)).sum()
+        if rank == 0:
+            loss = loss.detach() if detached else None
+        ctx["train.loss"] = loss
+        try:
+            manager()
+        except (ValueError, RuntimeError) as error:
+            assert ("detached" if detached else "scalar tensor") in str(error)
+        else:
+            raise AssertionError("Все процессы должны отклонить неверный loss")
+
     for fail in (True, False):
         for value in (float("nan"), float("inf")):
             model = torch.nn.Linear(1, 1)
