@@ -21,13 +21,20 @@ def check_replicas(model, before):
     assert changed
 
 
+class CustomOptimizer(OptimizationManager):
+    pass
+
+
 def check_gan(device):
     cfg = get_config("gan", max_steps=2, device=device)
+    cfg["modules"]["optimizer_d"]["class"] = "__main__.CustomOptimizer"
     if dist.is_initialized():
         cfg = distributed_config(cfg, device)
     engine = Engine(cfg).setup()
     ctx = engine.context.data
     generator, discriminator = ctx["model.raw"], ctx["discriminator.raw"]
+    if dist.is_initialized():
+        assert isinstance(ctx["discriminator.instance"], nn.parallel.DistributedDataParallel)
     events = []
 
     def step(name):

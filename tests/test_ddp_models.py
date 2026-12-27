@@ -2,12 +2,66 @@ import unittest
 
 import torch
 
-from starling_ml import analyze_config, get_config
+from starling_ml import Module, analyze_config, get_config
 from starling_ml.distributed import distributed_config
+from starling_ml.modules.data.general import BatchSource
 from starling_ml.modules.optimization import OptimizationManager
+from starling_ml.modules.processing.runtime import PrepareModel
+
+
+class CustomOptimizer(OptimizationManager):
+    pass
+
+
+class CustomDevice(PrepareModel):
+    pass
+
+
+class CustomBatch(BatchSource):
+    pass
+
+
+class OtherOptimizer(Module):
+    ddp_model_arg = "network"
+
+    def setup(self, network):
+        self.model = network
 
 
 class MultipleModels(unittest.TestCase):
+    def test_inherited_modules(self):
+        cfg = get_config("segmentation_validation")
+        for name, cls in (("optimizer", CustomOptimizer), ("device", CustomDevice),
+                          ("batch", CustomBatch), ("validation_batch", CustomBatch)):
+            cfg["modules"][name]["class"] = __name__ + "." + cls.__name__
+        result = distributed_config(cfg)
+        self.assertIn("ddp", result["modules"])
+        self.assertTrue(analyze_config(result).ok)
+        for name in ("batch", "validation_batch"):
+            self.assertTrue(result["modules"][name]["params"]["distributed"])
+        self.assertNotIn("ddp", cfg["modules"])
+
+    def test_optimizer_must_identify_a_prepared_model(self):
+        cfg = get_config("gan")
+        opt = cfg["modules"]["optimizer_d"]
+        opt["class"] = "starling_ml.core.module.Module"
+        with self.assertRaisesRegex(ValueError, "optimizer_d"):
+            distributed_config(cfg)
+        opt["class"] = __name__ + ".OtherOptimizer"
+        opt["params"] = {"network": "$ctx:discriminator.raw"}
+        with self.assertRaisesRegex(ValueError, "discriminator.raw"):
+            distributed_config(cfg)
+        opt["params"]["network"] = "$ctx:discriminator.instance"
+        self.assertIn("discriminator_device_ddp", distributed_config(cfg)["modules"])
+
+    def test_unknown_optimizer_cannot_leave_all_models_local(self):
+        cfg = get_config("classification")
+        cfg["modules"]["custom"] = cfg["modules"].pop("optimizer")
+        cfg["modules"]["custom"]["class"] = "starling_ml.core.module.Module"
+        cfg["contracts"]["custom"] = cfg["contracts"].pop("optimizer")
+        with self.assertRaisesRegex(ValueError, "ddp_model_arg"):
+            distributed_config(cfg)
+
     def test_ddp_owners(self):
         config = distributed_config(get_config("gan"), device="cpu")
         report = analyze_config(config)

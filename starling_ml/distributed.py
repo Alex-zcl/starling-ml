@@ -168,6 +168,9 @@ class DistributedModel(Module):
 def distributed_config(config, device=None):
     """Явно адаптирует standard recipe; исходный словарь остаётся неизменным."""
     from copy import deepcopy
+    from .core.engine import Engine
+    from .modules.data.general import BatchSource
+    from .modules.processing.runtime import PrepareModel
 
     result = deepcopy(config)
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
@@ -175,18 +178,32 @@ def distributed_config(config, device=None):
         f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu"
     )
     modules, contracts = result["modules"], result["contracts"]
+    classes = {name: Engine._import(spec["class"]) for name, spec in modules.items()}
+    # Наследники сохраняют связь с сетью даже при смене имени класса.
+    trained = set()
+    for name, cls in classes.items():
+        arg = getattr(cls, "ddp_model_arg", None)
+        if arg is None:
+            if name in ("optimizer", "optimizer_d"):
+                raise ValueError(f"{name}: укажите ddp_model_arg у класса оптимизатора")
+            continue
+        ref = modules[name].get("params", {}).get(arg)
+        if not isinstance(ref, str) or not ref.startswith("$ctx:"):
+            raise ValueError(f"{name}: для DDP нужна ссылка $ctx: в параметре {arg}")
+        trained.add(ref[5:])
+
+    if not trained and any(issubclass(cls, PrepareModel) for cls in classes.values()):
+        raise ValueError("Для обучения с DDP укажите ddp_model_arg у класса оптимизатора")
+
     # Обёртка сохраняет публичный ключ сети. Teacher без оптимизатора не трогаем.
-    trained = {
-        spec["params"]["model"]
-        for spec in modules.values()
-        if spec["class"].endswith((".OptimizationManager", ".Adam"))
-    }
-    for name, spec in list(modules.items()):
-        if not spec["class"].endswith(".PrepareModel"):
+    for name, cls in classes.items():
+        if not issubclass(cls, PrepareModel):
             continue
+        spec = modules[name]
         output = spec["params"].get("output", "model.instance")
-        if "$ctx:" + output not in trained:
+        if output not in trained:
             continue
+        trained.remove(output)
         placed = output.removesuffix(".instance") + ".placed"
         wrapper = "ddp" if name == "device" else name + "_ddp"
         if wrapper in modules:
@@ -200,12 +217,14 @@ def distributed_config(config, device=None):
             "params": dict(model="$ctx:" + placed, output=output),
         }
         contracts[wrapper] = dict(reads=[placed], mutates=[placed], creates=[output])
+    if trained:
+        raise ValueError(f"Для DDP нужен выход PrepareModel: {sorted(trained)}")
 
     # Внешний DataLoader отвечает за свой sampler. Явное False оставляет
     # предварительно разбитый dataset без второго разбиения.
     for name in ("batch", "validation_batch"):
         source = result["modules"].get(name)
-        if source and source["class"] == "starling_ml.modules.data.general.BatchSource":
+        if source and issubclass(classes[name], BatchSource):
             params = source["params"]
             params.setdefault("distributed", True)
             if name == "validation_batch" and params.get("drop_last"):

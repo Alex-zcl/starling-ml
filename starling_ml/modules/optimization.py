@@ -9,6 +9,9 @@ from ..ops.objectives import objective_for, stable
 
 
 class OptimizationManager(Module):
+    # Имя аргумента setup, который указывает на обучаемую сеть.
+    ddp_model_arg = "model"
+
     def setup(
         self,
         model,
@@ -250,6 +253,8 @@ class OptimizationManager(Module):
 
 class Adam(Module):
     """Legacy convenience adapter; полноценный путь использует OptimizationManager."""
+
+    ddp_model_arg = "model"
 
     def setup(self, model, lr=1e-3, loss="train.loss", weight_decay=0.0):
         # Старый контракт имел один ключ optimizer.instance, поэтому оставляем компактный путь.
