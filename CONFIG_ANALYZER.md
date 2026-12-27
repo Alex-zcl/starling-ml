@@ -37,6 +37,7 @@ Engine автоматически проверяет структурные ош
 | SETUP_SIGNATURE | error | неизвестный/пропущенный setup parameter или import path |
 | DUPLICATE_OWNER / NO_OWNER | error | неоднозначное владение либо отсутствующий producer |
 | SETUP_PERMISSION / RUNTIME_KEY | error | ссылка не соответствует контракту |
+| SYNCHRONIZE | error | неизвестная операция, некорректный источник broadcast или совпадающие ключи входа и выхода |
 | SETUP_CYCLE | error | циклическая инициализация |
 | REDUCTION / NORMALIZATION / TASK_MODE / EMPTY_POLICY | error | неподдерживаемая математика |
 | CLASS_MAPPING / COUNT_SHAPE / COUNTS / BACKGROUND | error | metadata несовместимы |

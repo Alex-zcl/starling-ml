@@ -316,6 +316,13 @@ def _recipe_checks(report, modules, params, signals):
 
 def _settings(report, name, kind, p):
     add = report.add
+    if kind == "Synchronize":
+        from .distributed import Synchronize
+
+        try:
+            Synchronize.validate(**p)
+        except ValueError as exc:
+            add("error", "SYNCHRONIZE", f"modules.{name}.params", str(exc))
     overlap = kind in {
         "DiceLoss",
         "IoULoss",
@@ -628,7 +635,8 @@ def _runtime_references(report, name, kind, params, contract, owners):
             "empty_cost",
             "valid_mask",
         }
-    elif kind in {"Forward", "MoveToDevice", "Select", "Detach", "TensorTransform", "AddNoise"}:
+    elif kind in {"Forward", "MoveToDevice", "Select", "Detach", "TensorTransform", "AddNoise",
+                  "Synchronize"}:
         roles = {"input"}
     elif kind in {"OptimizationManager", "ObjectiveMetric"}:
         roles = {"loss", "normalizer"}

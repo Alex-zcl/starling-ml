@@ -73,7 +73,7 @@ def global_all(value):
 
 def broadcast(value, src=0):
     """Копия тензора процесса src на каждом процессе, без графа."""
-    if not 0 <= src < (dist.get_world_size() if _active() else 1):
+    if type(src) is not int or not 0 <= src < (dist.get_world_size() if _active() else 1):
         raise ValueError(f"Недоступный источник broadcast: {src}")
     result = value.detach().contiguous().clone()
     if _active():
@@ -94,17 +94,28 @@ def gather(value):
 class Synchronize(Module):
     """Применяет общую операцию к текущему локальному накопителю."""
 
-    def setup(self, input, output, operation="sum", src=0):
-        operations = dict(
-            sum=global_sum, mean=global_mean, min=global_min, max=global_max,
-            any=global_any, all=global_all, broadcast=broadcast, gather=gather,
-        )
+    operations = dict(
+        sum=global_sum, mean=global_mean, min=global_min, max=global_max,
+        any=global_any, all=global_all, broadcast=broadcast, gather=gather,
+    )
+
+    @classmethod
+    def validate(cls, input, output, operation="sum", src=0):
+        # Эту проверку можно выполнить до создания группы и чтения накопителя.
+        for key in (input, output):
+            if not isinstance(key, str) or not key or key.startswith("$"):
+                raise ValueError("Для input и output нужны имена ключей контекста")
         if input == output:
             raise ValueError("Для результата нужен отдельный ключ")
-        if operation not in operations:
+        if not isinstance(operation, str) or operation not in cls.operations:
             raise ValueError(f"Неизвестная операция синхронизации: {operation}")
+        if operation == "broadcast" and (type(src) is not int or src < 0):
+            raise ValueError("Для broadcast нужен целый неотрицательный src")
+
+    def setup(self, input, output, operation="sum", src=0):
+        self.validate(input, output, operation, src)
         self.input, self.output = input, output
-        self.operation = operations[operation]
+        self.operation = self.operations[operation]
         self.options = {"src": src} if operation == "broadcast" else {}
 
     def __call__(self):
