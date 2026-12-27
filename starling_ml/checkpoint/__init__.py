@@ -5,14 +5,14 @@ from pathlib import Path
 import torch
 
 from .rng import capture_rng, restore_rng
-from .storage import read_v2, resolve, save_v2
+from .storage import coordinated, rank, read_v2, resolve, save_v2
 
 
 def save_checkpoint(engine, path):
     # Старые имена файлов сохраняют формат 0.6. Для v2 передают каталог.
     if not Path(path).suffix:
         return save_v2(engine.state_dict, engine.checkpoint_scopes, path,
-                       engine.context.data.get("run.step", 0), engine.config)
+                       engine.context.data.get("run.step", 0), engine.source_config)
     return save_snapshot(engine.state_dict(), path)
 
 
@@ -47,10 +47,21 @@ def save_rank_snapshot(modules, path):
 
 
 def load_checkpoint(engine, path):
-    engine.setup()
+    from .compatibility import compatible_state
+
+    def prepare():
+        target = resolve(str(path).format(rank=rank()))
+        state = read_checkpoint(target)
+        modules = compatible_state(state, target, engine.source_config)
+        return state, modules
+
     try:
-        state = read_checkpoint(path)
-        engine.load_state_dict(state["modules"])
+        if any(getattr(m, "restores_state", False) for m in engine.modules.values()):
+            raise ValueError("Выберите либо resume, либо LoadCheckpoint")
+        state, modules = coordinated(prepare)
+        engine.resuming = True
+        engine.setup()
+        coordinated(lambda: engine.load_state_dict(modules))
         restore_rng(state)
     except BaseException as error:
         # Частично восстановленный экземпляр нельзя использовать повторно.

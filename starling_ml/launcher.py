@@ -62,10 +62,19 @@ def _device(config, devices, local_rank, world, external):
     return f"cuda:{index}"
 
 
-def _train(config, device, distributed, **init):
+def _train(config, device, distributed, resume=None, **init):
     import torch
     from .core.engine import Engine
     from .distributed import distributed_config, distributed_session
+
+    def run(local):
+        engine = Engine(local)
+        engine.source_config = config
+        if resume is not None:
+            from .checkpoint import load_checkpoint
+
+            load_checkpoint(engine, resume)
+        return engine.run()
 
     gpu = device.startswith("cuda:")
     if gpu:
@@ -73,19 +82,19 @@ def _train(config, device, distributed, **init):
     if not distributed:
         local = deepcopy(config)
         local["constants"]["device"] = device
-        return Engine(local).run()
+        return run(local)
 
     backend = "nccl" if gpu else "gloo"
     with distributed_session(backend, device=device, **init):
-        return Engine(distributed_config(config, device=device)).run()
+        return run(distributed_config(config, device=device))
 
 
-def _worker(rank, config, devices, rendezvous):
-    _train(config, f"cuda:{devices[rank]}", True, rank=rank,
+def _worker(rank, config, devices, rendezvous, resume=None):
+    _train(config, f"cuda:{devices[rank]}", True, resume=resume, rank=rank,
            world_size=len(devices), init_method=rendezvous)
 
 
-def launch(config, devices=None):
+def launch(config=None, devices=None, *, resume=None):
     """Запускает копию конфига локально или внутри torchrun на одной машине.
 
     devices — индексы видимых GPU в порядке LOCAL_RANK. Возвращает Engine
@@ -96,6 +105,17 @@ def launch(config, devices=None):
     import torch.distributed as dist
     import torch.multiprocessing as mp
 
+    from .core.config import read_config
+
+    if config is None:
+        if resume is None:
+            raise ValueError("Нужен config или resume")
+        from .checkpoint.compatibility import saved_config
+
+        config = saved_config(resume)
+    else:
+        config = read_config(config)
+    options = {} if resume is None else {"resume": resume}
     devices = None if devices is None else list(devices)
     active = dist.is_initialized()
     external = active or "WORLD_SIZE" in os.environ or "RANK" in os.environ
@@ -114,13 +134,13 @@ def launch(config, devices=None):
         device = _device(config, devices, local_rank, world, auto_cuda)
         if active and (dist.get_backend() == "nccl") != device.startswith("cuda:"):
             raise ValueError("Устройство не соответствует активной группе")
-        return _train(config, device, True)
+        return _train(config, device, True, **options)
 
     world = len(devices) if devices is not None else 1
     device = _device(config, devices, 0, world, False)
     if world == 1:
-        return _train(config, device, False)
+        return _train(config, device, False, **options)
     # Отдельный rendezvous без выбора свободного порта и правки окружения родителя.
     with TemporaryDirectory() as directory:
         url = (Path(directory) / "store").as_uri()
-        mp.spawn(_worker, args=(config, devices, url), nprocs=world, join=True)
+        mp.spawn(_worker, args=(config, devices, url, resume), nprocs=world, join=True)

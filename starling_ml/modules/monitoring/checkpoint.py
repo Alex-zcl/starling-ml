@@ -62,6 +62,9 @@ class Checkpoint(Module):
 
 
 class LoadCheckpoint(Module):
+    restores_state = True
+    checkpoint_scope = "none"
+
     def setup(self, path):
         self.path = str(path)
 
@@ -69,16 +72,13 @@ class LoadCheckpoint(Module):
         self._after_ready(self._load)
 
     def _load(self):
-        import torch.distributed as dist
         from ...checkpoint import read_checkpoint, restore_rng
+        from ...checkpoint.compatibility import compatible_state
+        from ...checkpoint.storage import rank, resolve
 
-        rank = dist.get_rank() if dist.is_initialized() else 0
-        state = read_checkpoint(self.path.format(rank=rank))
-        # Loader может отсутствовать в сохранённом config; остальные модули обязаны совпасть.
-        expected = set(self._snapshot()) - {self.name}
-        if set(state["modules"]) - {self.name} != expected:
-            raise ValueError("Checkpoint module names differ")
-        self._restore(state["modules"], strict=False)
+        path = resolve(self.path.format(rank=rank()))
+        state = read_checkpoint(path)
+        self._restore(compatible_state(state, path, self._source_config()))
         restore_rng(state)
 
 

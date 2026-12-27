@@ -11,6 +11,8 @@ from ...ops.tensors import scalar
 class RunDirectoryManager(Module):
     """Создаёт единое дерево путей для логов, checkpoints и artifacts."""
 
+    checkpoint_scope = "none"
+
     def setup(
         self,
         root="runs",
@@ -47,6 +49,8 @@ class RunDirectoryManager(Module):
 
 class TextFileLogger(Module):
     """Пишет phase-aware scalar-события в обычный UTF-8 файл."""
+
+    checkpoint_scope = "none"
 
     def __init__(self, context):
         super().__init__(context)

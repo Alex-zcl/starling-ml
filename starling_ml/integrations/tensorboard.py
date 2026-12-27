@@ -8,6 +8,8 @@ from ..ops.tensors import scalar
 class TensorBoardLogger(Module):
     """Записывает scalars/images по событиям через SummaryWriter."""
 
+    checkpoint_scope = "none"
+
     def setup(
         self,
         log_dir,

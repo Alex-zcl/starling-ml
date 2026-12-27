@@ -32,14 +32,23 @@ class ModelToDevice(Module):
         model.to(device=device, dtype=getattr(torch, dtype) if dtype else None)
 
 
+def load_weights(module, model, pretrained):
+    """Файл ModelSaver содержит только state_dict сети, без состояния эксперимента."""
+    if pretrained is not None and not getattr(module, "resuming", False):
+        weights = torch.load(pretrained, map_location="cpu", weights_only=True)
+        model.load_state_dict(weights)
+    return model
+
+
 class ObjectFactory(Module):
     """Один прозрачный factory для пользовательских моделей/datasets/optimizers."""
 
-    def setup(self, factory, output, args=None, kwargs=None):
+    def setup(self, factory, output, args=None, kwargs=None, pretrained=None):
         module, name = factory.rsplit(".", 1)
-        self.context[output] = getattr(importlib.import_module(module), name)(
+        obj = getattr(importlib.import_module(module), name)(
             *(args or []), **(kwargs or {})
         )
+        self.context[output] = load_weights(self, obj, pretrained)
 
 
 class Select(Module):
@@ -155,12 +164,12 @@ class Seed(Module):
 class PrepareModel(Module):
     """Выходная ссылка гарантирует device placement до создания optimizer."""
 
-    def setup(self, model, output="model.instance", device="cpu", save_weights=None):
+    def setup(self, model, output="model.instance", device="cpu", save_weights=None, pretrained=None):
         # Если сеть пришла по ссылке, её уже сохраняет исходная фабрика.
         ref = getattr(self, "_params", {}).get("model")
         owned = not (isinstance(ref, str) and ref.startswith("$ctx:"))
         self.save_weights = owned if save_weights is None else save_weights
-        self.context[output] = model.to(device)
+        self.context[output] = load_weights(self, model, pretrained).to(device)
 
     def state_dict(self):
         # При DDP ссылка на размещённую модель указывает на объект исходной фабрики.

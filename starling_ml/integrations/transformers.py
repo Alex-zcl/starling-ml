@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import torch
 
 from ..core.module import Module
+from ..modules.processing.runtime import load_weights
 
 
 def _transformers():
@@ -50,13 +51,14 @@ class HFAutoModel(Module):
         auto_class="AutoModel",
         output="model.instance",
         training=True,
+        weights_path=None,
         **kwargs,
     ):
         transformers = _transformers()
         model_class = getattr(transformers, auto_class)
         model = model_class.from_pretrained(pretrained, **kwargs)
         model.train(bool(training))
-        self.context[output] = model
+        self.context[output] = load_weights(self, model, weights_path)
 
 
 class HFProcess(Module):

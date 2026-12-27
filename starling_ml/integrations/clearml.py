@@ -8,6 +8,8 @@ from ..ops.tensors import scalar
 class ClearMLLogger(Module):
     """Создаёт ClearML Task и отправляет выбранные scalars по событиям."""
 
+    checkpoint_scope = "none"
+
     def setup(
         self,
         project_name,

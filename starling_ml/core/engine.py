@@ -59,6 +59,7 @@ class Engine:
         self._closed = False
         self._is_setup = False
         self._build_modules()
+        self.resuming = any(getattr(m, "restores_state", False) for m in self.modules.values())
 
     def __enter__(self):
         if self._closed:
@@ -79,6 +80,7 @@ class Engine:
                 params = self._resolve(self.module_config[name].get("params", {}))
                 module = self.modules[name]
                 self._opened.append(module)
+                module.resuming = self.resuming
                 module.setup(**params)
             for module in self.modules.values():
                 module.ready()
