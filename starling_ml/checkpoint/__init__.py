@@ -46,25 +46,34 @@ def save_rank_snapshot(modules, path):
     return _write(modules, str(path).format(rank=rank))
 
 
-def load_checkpoint(engine, path):
+def restore_experiment(path, config, restore, signal, setup=None):
+    """Единый порядок для launch, прямого Engine и прежнего LoadCheckpoint."""
     from .compatibility import compatible_state
 
     def prepare():
         target = resolve(str(path).format(rank=rank()))
         state = read_checkpoint(target)
-        modules = compatible_state(state, target, engine.source_config)
-        return state, modules
+        return target, state, compatible_state(state, target, config)
 
+    target, state, modules = coordinated(prepare)
+    if setup is not None:
+        setup()
+    coordinated(lambda: restore(modules))
+    step = state.get("manifest", {}).get("step")
+    if step is None and isinstance(modules.get("run"), dict):
+        step = modules["run"].get("run.step")
+    # Обработчики видят восстановленный RNG, но не сдвигают поток обучения.
+    restore_rng(state)
+    signal("checkpoint_loaded", path=str(target), step=step)
+    restore_rng(state)
+
+
+def load_checkpoint(engine, path):
     try:
         if any(getattr(m, "restores_state", False) for m in engine.modules.values()):
             raise ValueError("Выберите либо resume, либо LoadCheckpoint")
-        state, modules = coordinated(prepare)
         engine.resuming = True
-        engine.setup()
-        coordinated(lambda: engine.load_state_dict(modules))
-        restore_rng(state)
-        engine.signal("checkpoint_loaded", path=str(path), step=engine.context.data.get("run.step", 0))
-        restore_rng(state)
+        restore_experiment(path, engine.source_config, engine.load_state_dict, engine.signal, engine.setup)
     except BaseException as error:
         # Частично восстановленный экземпляр нельзя использовать повторно.
         engine._close(error)

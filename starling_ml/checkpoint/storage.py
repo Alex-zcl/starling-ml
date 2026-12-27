@@ -47,13 +47,30 @@ def _portable(value):
     return value is None or type(value) in (str, bool, int, float)
 
 
+def _check_state(value, path="modules"):
+    # Нельзя незаметно запаковать в снимок Dataset, модель целиком или живой SDK.
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, (int, float, str)) or (_private(key) and isinstance(item, (str, bytes))):
+                raise ValueError(f"{path}: недопустимый ключ состояния")
+            _check_state(item, f"{path}.{key}")
+    elif isinstance(value, (tuple, list)):
+        for i, item in enumerate(value):
+            _check_state(item, f"{path}[{i}]")
+    elif value is not None and not isinstance(value, (bool, int, float, str, bytes, torch.Tensor,
+                                                       torch.dtype, torch.device)):
+        raise TypeError(f"{path}: сохраните данные вместо {type(value).__name__}")
+
+
 def _write_parts(directory, snapshot, scopes, config):
     rng = capture_rng()
     modules = snapshot()
     layout = scopes(modules)
     shared, local = split_state(modules, layout)
+    _check_state(local)
     torch.save(dict(modules=local, rank=rank(), **rng), directory / f"rank_{rank()}.pt")
     if is_main_process():
+        _check_state(shared)
         torch.save(shared, directory / "shared.pt")
         # Не сериализуем живые объекты и не публикуем секреты из параметров.
         if config is not None and _portable(config):
@@ -198,6 +215,8 @@ def resolve(path):
     path = Path(path)
     if path.name == "last":
         path = path.parent / "checkpoints" / "last.json"
+    if path.name.endswith(".tmp") and path.is_dir():
+        raise ValueError("Временный каталог не является завершённым снимком")
     if path.name != "last.json":
         return path
     root = path.parent
@@ -205,6 +224,8 @@ def resolve(path):
         index = json.loads(path.read_text(encoding="utf-8"))
         entries = [index["path"], *index["history"]]
         identity = index["experiment_id"]
+        if not all(_valid_name(name) for name in entries):
+            raise ValueError("Неверное имя поколения")
     except (OSError, KeyError, TypeError, ValueError) as exc:
         warnings.warn(f"Не удалось прочитать {path}: {exc}. Поиск по каталогам")
         entries = [d.name for d in sorted(root.glob("step_*"), key=lambda p: p.stat().st_mtime_ns,
@@ -228,8 +249,12 @@ def resolve(path):
 
 def verify(directory):
     data = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    if data.get("format_version") != 2:
+    if not isinstance(data, dict) or data.get("format_version") != 2:
         raise ValueError("Unknown checkpoint format")
+    if (type(data.get("world_size")) is not int or data["world_size"] < 1
+            or type(data.get("step")) is not int or not isinstance(data.get("scopes"), dict)
+            or not isinstance(data.get("files"), dict) or not data.get("experiment_id")):
+        raise ValueError(f"Неполный manifest.json в {directory}")
     names = set(_files(data["world_size"]))
     if "config.yaml" in data["files"]:
         names.add("config.yaml")

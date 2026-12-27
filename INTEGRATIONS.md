@@ -1,4 +1,4 @@
-# Возможности и границы 0.6.0
+# Возможности и границы 0.7.0
 
 | Область | Реализовано | Что подтверждено / что остаётся |
 |---|---|---|
@@ -14,9 +14,25 @@
 | Contrastive | Симметричный InfoNCE, две проекции, общие отрицательные примеры по выбору | На двух процессах CPU проверено совпадение loss с общим батчем при `global_negatives=True`. Для этого режима нужны локальные батчи одинаковой длины |
 | Distillation | KL temperature, teacher detach, EMA module | synthetic CPU; task-specific teacher preprocessing остаётся в config |
 | RL | categorical policy, PPO clipped objective, GAE, replay, Gymnasium boundary | contextual bandit recipe и GAE test; нет проверенного полного PPO rollout training loop |
-| DDP | wrapper, sampler partition, stats all-reduce, metrics aggregation, per-rank checkpoints | обучение, метрики, GAN, сбой процесса и журналы с Gloo на двух процессах в CI. GPU/NCCL не проверены |
+| DDP | wrapper, sampler partition, stats all-reduce, metrics aggregation, единый каталог v2 и файлы v1 | обучение, метрики, GAN, сбой процесса и журналы с Gloo на двух процессах в CI. GPU/NCCL не проверены |
 | Независимые эксперименты | spawn launcher, отдельный cwd/config/checkpoint | два процесса CPU проверены; devices/seed задаёт config |
 | Resume | model/optimizer/scaler/modules/RNG + встроенный batch cursor | точное CPU совпадение с непрерывным запуском; arbitrary multi-worker data stream/env state не гарантируется |
+
+## Журналы и артефакты
+
+`monitoring_profile("clearml", clearml_task="trial")` создаёт собственную
+задачу с заданным именем. Для подключения по ID используйте
+`clearml_task_id="..."`. В `clearml_task` также можно передать внешний
+Task. В конфиг попадает только его ID. При прямом создании логгера
+`logger.setup(task=task)` использует объект без передачи дочерним процессам.
+Внешний ресурс закрывает его владелец.
+
+`resume` восстанавливает шаг эксперимента. Для подключения к прежнему
+удалённому журналу явно задайте ID. Логгер передаёт глобальный шаг без
+добавочного смещения. Выгрузка весов и снимков по умолчанию выключена.
+Параметры `upload_models=True` и `upload_checkpoints=True` разрешают отправку
+по событиям сохранения, включая последний снимок. Проверьте содержимое
+каталога перед включением отправки. В DDP взаимодействие с SDK ведёт процесс 0.
 
 ## Optional dependencies
 

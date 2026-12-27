@@ -1,3 +1,39 @@
+# Проверка Starling ML 0.7.0
+
+Ветка `develop/v0.7.0`, 28 декабря 2026 года. Сводку для конкретного SHA
+смотрите в [CI ветки](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml?query=branch%3Adevelop%2Fv0.7.0).
+Файлы в `validation/` относятся к предыдущей версии.
+
+| Условия | Проверка |
+|---|---|
+| Python 3.12.16, PyTorch 2.10.0+cpu, один поток | 195 локальных тестов пройдены. Двухпроцессный test_pair не смог создать сокет Gloo в рабочей среде |
+| Новый процесс на каждый отрезок | На CPU совпали 100 шагов и 40 + 60 с исходным планом на 100. На шаге 40 отправлен SIGTERM, после загрузки первый шаг 41 |
+| Состав сравнения | ID всех тренировочных примеров, шаги, история loss и Dice, события, RNG, фазы, модель, оптимизатор, адаптивные веса. На CPU допуск нулевой |
+| GitHub Actions | Python 3.10, 3.12 и 3.13, сборка, два процесса Gloo. В сценарии 100 шагов у одного участника нет валидационных примеров. Каждый вариант сравнивается только со своим эталоном |
+| Отказы | Сбой одного участника, повреждение, отсутствие части снимка, ошибка до смены указателя, повтор шага, несовместимость LR, данных и расписания |
+| Мониторинг | Локальные подмены ClearML и TensorBoard. Проверяются владение, однократное закрытие, финальный артефакт, номера шагов и отсутствие влияния на RNG |
+
+Команды для повторения из корня установленного проекта.
+
+```bash
+python -m unittest discover -s tests -v
+python examples/check_resume.py
+python examples/check_resume.py --world 2
+python examples/check_control.py
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
+python -m build
+python -m twine check dist/*
+```
+
+Быстрый вариант — `python examples/check_resume.py --steps 4 --cut 2`.
+На машине с двумя GPU выполните `python examples/check_cuda.py 0 1` и
+`python examples/check_resume.py --cuda --world 2`. Вариант CUDA включает
+autocast и GradScaler. Для float32 заданы rtol=1e-5 и atol=1e-6 из-за
+округления при редукциях, для индексов и RNG требуется точное совпадение.
+На этой машине GPU, NCCL и реальный сервис ClearML не проверялись.
+
+---
+
 # Проверка Starling ML 0.6.0
 
 Ветка `develop/v0.6.0`, 27 декабря 2026 года. [CI ветки](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml?query=branch%3Adevelop%2Fv0.6.0)

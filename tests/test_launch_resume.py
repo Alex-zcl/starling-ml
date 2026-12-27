@@ -66,3 +66,35 @@ class LaunchResumeTests(unittest.TestCase):
         path = save_checkpoint(result, self.root / "new")
         weights.unlink()
         launch(resume=path)
+
+
+class PlanTests(unittest.TestCase):
+    def test_gan_and_accumulation(self):
+        for task in ("gan", "classification"):
+            with self.subTest(task=task), TemporaryDirectory() as root:
+                cfg = compose(get_config(task, max_steps=4), manager(root, every_steps=2))
+                names = ["model", "optimizer"]
+                if task == "gan":
+                    names.extend(["optimizer_d", "discriminator"])
+                else:
+                    cfg["modules"]["optimizer"]["params"]["accumulation"] = 2
+                full = launch(cfg)
+                resumed = launch(cfg, resume=Path(root) / "step_2")
+                for name in names:
+                    torch.testing.assert_close(full.modules[name].state_dict(),
+                                               resumed.modules[name].state_dict(), rtol=0, atol=0)
+                self.assertEqual(full.context.data["run.step"], resumed.context.data["run.step"])
+
+    def test_scheduler_extension(self):
+        with TemporaryDirectory() as root:
+            cfg = compose(
+                get_config("classification", max_steps=2), manager(root),
+                module_fragment("scheduler", "starling_ml.modules.control.training.LRScheduler",
+                                dict(optimizer="$ctx:optim.main.optimizer",
+                                     scheduler="CosineAnnealingLR", T_max="$const:max_steps"),
+                                {"reads": ["optim.main.optimizer"]}),
+            )
+            launch(cfg)
+            cfg["constants"]["max_steps"] = 3
+            with self.assertRaisesRegex(ValueError, "modules.scheduler.params.T_max"):
+                launch(cfg, resume=Path(root) / "step_2")

@@ -70,6 +70,9 @@ class SegmentationMetrics(Module):
             if self.image_sum is None:
                 self.image_sum = tp.new_zeros(self.num_classes)
                 self.image_count = tp.new_zeros(self.num_classes)
+            # torch.load читает статистики на CPU, следующий батч может быть на GPU.
+            self.image_sum = self.image_sum.to(tp.device)
+            self.image_count = self.image_count.to(tp.device)
             self.image_sum += divide(tp, union).sum(0)
             self.image_count += (union > 0).sum(0)
             stats = tuple(value.sum(0) for value in stats)

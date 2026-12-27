@@ -38,6 +38,13 @@ def write_pair(rank, root):
 
 
 class CheckpointTests(unittest.TestCase):
+    def test_reject_live_object(self):
+        with TemporaryDirectory() as root:
+            with self.assertRaisesRegex(TypeError, "modules.client"):
+                save_v2(lambda: {"client": object()}, lambda _: {"client": "local"},
+                        Path(root) / "step_1", 1)
+            self.assertFalse(list(Path(root).iterdir()))
+
     def test_pair(self):
         with TemporaryDirectory() as root:
             spawn(write_pair, (root,), nprocs=2)

@@ -104,7 +104,11 @@ class Engine:
 
     def state_dict(self):
         """Состояние принадлежит модулям: ядро не знает optimizer или scheduler."""
-        return {name: module.state_dict() for name, module in self.modules.items()}
+        # Даже вызов state_dict у внешнего журнала может обратиться к SDK.
+        return {
+            name: {} if getattr(module, "checkpoint_scope", "local") == "none" else module.state_dict()
+            for name, module in self.modules.items()
+        }
 
     def _checkpoint_ready(self):
         # Любой владелец незавершённого состояния может отложить общий снимок.
@@ -133,7 +137,7 @@ class Engine:
         if strict and set(state) - ignored != set(self.modules) - ignored:
             raise ValueError("Checkpoint module names differ from configuration")
         for name, value in state.items():
-            if name in self.modules:
+            if name in self.modules and name not in ignored:
                 self.modules[name].load_state_dict(value)
 
     def close(self):

@@ -70,6 +70,7 @@ def check_plan(saved, current, step):
     before, contracts, pipeline = _plan(saved)
     after, new_contracts, new_pipeline = _plan(current)
     _compare("modules.order", list(before), list(after))
+    extended = False
     for name, spec in before.items():
         if spec["class"] != "starling_ml.modules.control.run.RunManager":
             continue
@@ -78,11 +79,12 @@ def check_plan(saved, current, step):
         if type(new) is int and new > old:
             # Остальные ссылки на max_steps (например, в scheduler) сравниваются как обычно.
             spec["params"]["max_steps"] = new
-            if step >= old:
-                warnings.warn("Продление завершённого плана сохраняет уже проведённую финальную валидацию")
+            extended = step >= old
     _compare("modules", before, after)
     _compare("contracts", contracts, new_contracts)
     _compare("pipeline", pipeline, new_pipeline)
+    if extended:
+        warnings.warn("Продление завершённого плана сохраняет уже проведённую финальную валидацию")
     # Пользовательские модули могут читать константы напрямую через context.const.
     for key, value in saved.get("constants", {}).items():
         if key != "max_steps":

@@ -63,6 +63,11 @@ jobs:
       - name: Check controlled stop, single writer and failing worker
         run: python examples/check_control.py
 
+      - name: Resume the same 100-step plan in new processes
+        run: |
+          python examples/check_resume.py
+          python examples/check_resume.py --world 2
+
       - name: Compare all standard recipes with a single process
         run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
 

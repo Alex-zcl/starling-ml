@@ -1,4 +1,4 @@
-# Starling ML 0.6.0
+# Starling ML 0.7.0
 
 [![CI](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/starling-ml.svg)](https://pypi.org/project/starling-ml/)
@@ -11,7 +11,7 @@
 
 ## Быстрый запуск
 
-Версия 0.6.0 в этой ветке требует Python 3.10+. Установите её из корня репозитория.
+Версия 0.7.0 в этой ветке требует Python 3.10+. Установите её из корня репозитория.
 
 ```bash
 python -m pip install -e .
@@ -200,7 +200,79 @@ with Engine(config) as engine:
 Анализатор не потребляет batch, не делает optimizer step и не меняет формулу.
 Полное описание предупреждений — в `CONFIG_ANALYZER.md`.
 
-## Checkpoint и параллельность
+## Сохранение и продолжение
+
+Для запуска без записи достаточно `launch(get_config("classification"))`.
+Следующий пример хранит два последних снимка и независимо от них две лучшие сети.
+
+```python
+from starling_ml import compose, get_config, launch, module_fragment
+
+cfg = compose(
+    get_config("segmentation_validation", max_steps=100),
+    module_fragment(
+        "recovery", "starling_ml.modules.monitoring.checkpoint.CheckpointManager",
+        dict(directory="runs/pets/checkpoints", every_steps=20, every_minutes=30,
+             keep=2, save_on_exit=True),
+        {"reads": ["run.step"]},
+    ),
+    module_fragment(
+        "save_dice", "starling_ml.modules.saving.model.ModelSaver",
+        dict(model="$ctx:model.instance", monitor="metrics.validation.dice_mean",
+             mode="max", keep=2, directory="runs/pets/weights/dice"),
+        {"reads": ["model.instance", "run.step", "metrics.validation.dice_mean"]},
+    ),
+)
+
+if __name__ == "__main__":
+    launch(cfg)
+```
+
+После прерывания замените вызов на **одну** из следующих строк. Используйте
+то же число процессов. Для двух GPU добавьте `devices=[0, 1]` в оба запуска.
+
+```python
+launch(cfg, resume="runs/pets/last")
+launch(cfg, resume="runs/pets/checkpoints/step_40")
+launch(resume="runs/pets/last")  # Берёт config.yaml из проверенного каталога.
+```
+
+Если последний снимок записан после шага 40, работа начнётся с шага 41.
+Для произвольного каталога передайте путь к его `last.json`. Автоматический
+поиск предупреждает о повреждении и выбирает предыдущую исправную точку.
+Для явно указанного каталога ошибка останавливает запуск. Несовместимость
+конфигурации всегда требует решения пользователя.
+
+Один `CheckpointManager` реагирует на любое из заданных условий. Для ручного
+запроса отправьте `self.signal("checkpoint_requested")` из модуля. При
+`RunDirectoryManager` можно задать `directory="$ctx:run.checkpoint_directory"`
+и добавить ключ в `reads`. Таймер измеряет время с момента запуска или
+последнего сохранения и начинается заново после восстановления.
+
+Для экспорта генератора GAN создайте ещё один `ModelSaver` с
+`model="$ctx:model.instance"`, отдельным каталогом и `signal="run_end"`.
+Для дискриминатора укажите `$ctx:discriminator.instance` и соответствующий
+ключ в `reads`. Вместо метрики можно задать `every_steps=50`. При отборе
+по свежей метрике `metrics_ready` учитываются префикс и фаза. По умолчанию
+фаза берётся из конца префикса, для нестандартного имени укажите `phase`.
+NaN и бесконечности пропускаются. На границе top-k при равенстве остаётся
+ранний результат. Файлы содержат обычный state_dict без префикса DDP.
+
+### Новый эксперимент из весов
+
+```python
+from pathlib import Path
+
+fresh = get_config("segmentation_validation", max_steps=10)
+weights = next(Path("runs/pets/weights/dice").glob("*.pt"))
+fresh["modules"]["model"]["params"]["pretrained"] = str(weights)
+launch(fresh)
+```
+
+Пример берёт один из сохранённых файлов. Для определённой модели укажите
+путь из события `model_saved`. Счётчики и оптимизатор создаются заново.
+
+### Прямой Engine
 
 ```python
 from starling_ml import Engine, get_config
@@ -208,15 +280,16 @@ from starling_ml.checkpoint import save_checkpoint, load_checkpoint
 
 config = get_config("classification", max_steps=2)
 engine = Engine(config).run()
-save_checkpoint(engine, "checkpoint.pt")
-config["constants"]["max_steps"] = 4
-resumed = load_checkpoint(Engine(config), "checkpoint.pt").run()
-assert resumed.context.data["run.step"] == 4
+path = save_checkpoint(engine, "runs/demo/checkpoints/step_2")
+continued = load_checkpoint(Engine(config), path).run()
 ```
 
-Восстанавливаются состояния модулей, моделей, optimizer, scaler, counters, controllers,
-RNG и cursor встроенного BatchSource. Для автоматического сохранения всего состояния используйте `step_finalized` или `run_end`.
-Чужие checkpoints не загружайте: полный training state использует Python serialization.
+Старые имена с расширением, например `checkpoint.pt`, сохраняют формат v1.
+Подробнее о проверке плана, границах точности и переходе с 0.6 см.
+[миграцию](MIGRATION.md) и [устройство снимка](RESUME_NOTES.md).
+Полные снимки и конфиги с импортами загружайте только из доверенных источников.
+
+## Накопление и параллельность
 
 Exact accumulation объединяет достаточные stats objective и сохраняет графы всех
 microbatches до backward. Это требует больше памяти. Старое усреднение microbatch losses

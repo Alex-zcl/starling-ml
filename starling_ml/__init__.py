@@ -16,7 +16,7 @@ from .composition import (
 from .launcher import launch
 from .monitoring import monitoring_profile
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = [
     "AnalysisReport",
     "ConfigConflict",

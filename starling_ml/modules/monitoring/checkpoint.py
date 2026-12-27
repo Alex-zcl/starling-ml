@@ -72,17 +72,9 @@ class LoadCheckpoint(Module):
         self._after_ready(self._load)
 
     def _load(self):
-        from ...checkpoint import read_checkpoint, restore_rng
-        from ...checkpoint.compatibility import compatible_state
-        from ...checkpoint.storage import rank, resolve
+        from ...checkpoint import restore_experiment
 
-        path = resolve(self.path.format(rank=rank()))
-        state = read_checkpoint(path)
-        self._restore(compatible_state(state, path, self._source_config()))
-        restore_rng(state)
-        step = state.get("manifest", {}).get("step", state["modules"].get("run", {}).get("run.step"))
-        self.signal("checkpoint_loaded", path=str(path), step=step)
-        restore_rng(state)
+        restore_experiment(self.path, self._source_config(), self._restore, self.signal)
 
 
 class CheckpointManager(Module):
