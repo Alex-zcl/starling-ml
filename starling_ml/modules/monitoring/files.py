@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ...core.module import Module
-from ...distributed import is_main_process
+from ...distributed import is_main_process, broadcast, collective_device
 from ...ops.tensors import scalar
 
 
@@ -23,7 +23,11 @@ class RunDirectoryManager(Module):
         artifacts="run.artifact_directory",
     ):
         if name is None:
-            name = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            import torch
+
+            stamp = int(datetime.now(timezone.utc).timestamp())
+            shared = broadcast(torch.tensor(stamp, device=collective_device()))
+            name = datetime.fromtimestamp(shared.item(), timezone.utc).strftime("%Y%m%d-%H%M%S")
         directory = Path(root) / str(name)
         paths = {
             output: directory,
@@ -32,7 +36,7 @@ class RunDirectoryManager(Module):
             checkpoints: directory / "checkpoints",
             artifacts: directory / "artifacts",
         }
-        if create:
+        if create and is_main_process():
             directory.mkdir(parents=True, exist_ok=True)
             paths[tensorboard].mkdir(exist_ok=True)
             paths[checkpoints].mkdir(exist_ok=True)

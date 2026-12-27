@@ -60,6 +60,9 @@ jobs:
       - name: Check GAN, multiple outputs and AMP overflow
         run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_models.py
 
+      - name: Check controlled stop, single writer and failing worker
+        run: python examples/check_control.py
+
   package:
     runs-on: ubuntu-latest
     steps:

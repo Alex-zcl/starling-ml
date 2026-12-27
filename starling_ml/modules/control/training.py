@@ -1,6 +1,7 @@
 """Schedulers, early stopping и EMA остаются обычными stateful modules."""
 import torch
 from ...core.module import Module
+from ...distributed import global_any
 
 
 class LRScheduler(Module):
@@ -24,12 +25,9 @@ class EarlyStopping(Module):
         value=float(self.context[self.metric]);better=self.best is None or (value<self.best-self.min_delta if self.mode=="min" else value>self.best+self.min_delta)
         if better:self.best=value;self.bad=0
         else:self.bad+=1
-        stop=self.bad>=self.patience
-        import torch.distributed as dist
-        if dist.is_initialized():
-            device="cuda" if dist.get_backend()=="nccl" else "cpu"
-            flag=torch.tensor(int(stop),device=device);dist.all_reduce(flag,op=dist.ReduceOp.MAX);stop=bool(flag)
-        if stop:self.signal("stop_requested",reason="early_stopping")
+        if global_any(self.bad >= self.patience):
+            self.signal("stop_requested", reason="early_stopping")
+
     def state_dict(self):return dict(best=self.best,bad=self.bad)
     def load_state_dict(self,state):self.best,self.bad=state["best"],state["bad"]
 

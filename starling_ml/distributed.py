@@ -55,6 +55,8 @@ def collective_device():
 
 def _flags(value, op):
     if isinstance(value, bool):
+        if not _active():
+            return value
         return bool(_reduce(torch.tensor(value, device=collective_device()), op))
     return _reduce(value.bool(), op)
 
@@ -113,14 +115,23 @@ class Synchronize(Module):
 def distributed_session(backend=None, timeout_seconds=120, *, device=None, **init):
     """Используйте внутри torchrun; владение process group ограничено контекстом."""
     owned = not dist.is_initialized()
-    if owned:
-        backend = backend or ("nccl" if torch.cuda.is_available() else "gloo")
-        if backend == "nccl":
-            torch.cuda.set_device(device if device is not None else int(os.environ.get("LOCAL_RANK", 0)))
-        dist.init_process_group(backend, timeout=timedelta(seconds=timeout_seconds), **init)
     try:
-        yield dist.get_rank()
+        if owned:
+            backend = backend or ("nccl" if torch.cuda.is_available() else "gloo")
+            if backend == "nccl":
+                if device is None:
+                    device = int(os.environ.get("LOCAL_RANK", 0))
+                torch.cuda.set_device(device)
+            dist.init_process_group(backend, timeout=timedelta(seconds=timeout_seconds), **init)
+        rank = dist.get_rank()
+        try:
+            yield rank
+        except BaseException as error:
+            if hasattr(error, "add_note"):
+                error.add_note(f"Starling ML: rank={rank}")
+            raise
     finally:
+        # При аварии сосед уже мог завершиться. Барьер здесь недопустим.
         if owned and dist.is_initialized():
             dist.destroy_process_group()
 

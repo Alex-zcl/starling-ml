@@ -2,7 +2,6 @@
 
 import warnings
 import torch
-import torch.distributed as dist
 from ..core.module import Module
 from ..core.validation import count
 from ..distributed import global_all, global_mean
@@ -81,7 +80,7 @@ class OptimizationManager(Module):
                 if missing:
                     warnings.warn(f"Параметры вне оптимизатора {prefix}: {missing}", stacklevel=2)
             self.optimizer = cls(parameters, **kwargs)
-        device = self.optimizer.param_groups[0]["params"][0].device.type
+        device = next(model.parameters()).device.type
         self.scaler = torch.amp.GradScaler(device, enabled=self.amp)
         self.micro_step = 0
         self.optimizer_step = 0
@@ -110,23 +109,40 @@ class OptimizationManager(Module):
     def _parameters(self):
         return [p for group in self.optimizer.param_groups for p in group["params"]]
 
+    def _all(self, flag):
+        return global_all(flag) if self.distributed else flag
+
+    def _clear_window(self):
+        self.optimizer.zero_grad(set_to_none=True)
+        self.pending = None
+        self.pending_count = 0
+
+    def _finite_loss(self, loss):
+        # Даже при конечной производной NaN в значении отменяет всё окно.
+        if self._all(bool(torch.isfinite(loss).all())):
+            return True
+        self._clear_window()
+        self.context[f"{self.prefix}.skipped"] = True
+        if self.fail_on_nonfinite:
+            raise FloatingPointError("Non-finite loss")
+        return False
+
     def __call__(self):
         self.context[f"{self.prefix}.did_step"] = False
         self.context[f"{self.prefix}.skipped"] = False
         loss = self.context[self.loss]
-        if not isinstance(loss, torch.Tensor) or loss.numel() != 1:
+        if not self._all(isinstance(loss, torch.Tensor) and loss.numel() == 1):
             raise ValueError("Optimization requires scalar tensor loss")
-        if not loss.requires_grad:
+        if not self._all(loss.requires_grad):
             raise RuntimeError("Loss is detached from optimizer parameters")
-        if self.fail_on_nonfinite and not torch.isfinite(loss).all():
-            raise FloatingPointError("Non-finite loss")
+        if not self._finite_loss(loss):
+            return
         self.micro_step += 1
         self.pending_count += 1
         self.context[f"{self.prefix}.micro_step"] = self.micro_step
         if self.accumulation_mode == "exact":
             den = self.context[self.normalizer] if self.normalizer is not None else None
-            exact = self.accumulation > 1 or (self.distributed and dist.is_initialized())
-            objective = objective_for(loss, den, exact=exact)
+            objective = objective_for(loss, den)
             self.pending = objective if self.pending is None else self.pending.merge(objective)
         else:
             # В этом режиме backward идёт сразу. Для журнала достаточно суммы без графа.
@@ -141,25 +157,24 @@ class OptimizationManager(Module):
             return
         if self.accumulation_mode == "exact":
             loss = self.pending.value(distributed=self.distributed)
-            if self.fail_on_nonfinite and not torch.isfinite(loss).all():
-                raise FloatingPointError("Non-finite accumulated loss")
-            self.scaler.scale(loss).backward()
         else:
             loss = self.pending / self.pending_count
             if self.distributed:
                 loss = global_mean(loss)
+        if not self._finite_loss(loss):
+            return
+        if self.accumulation_mode == "exact":
+            self.scaler.scale(loss).backward()
         self.scaler.unscale_(self.optimizer)
         parameters = self._parameters()
         norms = [p.grad.detach().float().norm() for p in parameters if p.grad is not None]
-        has_grad = global_all(bool(norms)) if self.distributed else bool(norms)
+        has_grad = self._all(bool(norms))
         if not has_grad and self.fail_on_missing_grad:
             raise RuntimeError("Loss has no gradients for optimizer parameters")
         norm = torch.stack(norms).norm() if norms else torch.tensor(0.0)
         self.context[f"{self.prefix}.grad_norm"] = float(norm.cpu())
-        finite = bool(torch.isfinite(norm))
         # Все участники решают, можно ли менять параметры, до первого step().
-        if self.distributed:
-            finite = global_all(finite)
+        finite = self._all(bool(torch.isfinite(norm)))
         if not finite and self.fail_on_nonfinite:
             raise FloatingPointError("Non-finite gradient norm")
         skipped = not finite or not has_grad
@@ -175,9 +190,7 @@ class OptimizationManager(Module):
             if not finite:
                 scale *= self.scaler.get_backoff_factor()
             self.scaler.update(new_scale=scale)
-        self.optimizer.zero_grad(set_to_none=True)
-        self.pending = None
-        self.pending_count = 0
+        self._clear_window()
         self.context[f"{self.prefix}.skipped"] = skipped
         self.context[f"{self.prefix}.did_step"] = not skipped
         if not skipped:
@@ -193,9 +206,7 @@ class OptimizationManager(Module):
                 if self.partial == "error":
                     raise RuntimeError("Incomplete accumulation window")
                 if self.partial == "drop":
-                    self.pending = None
-                    self.pending_count = 0
-                    self.optimizer.zero_grad(set_to_none=True)
+                    self._clear_window()
                     self.context[f"{self.prefix}.did_step"] = False
                 else:
                     if self.accumulation_mode == "micro_mean":
