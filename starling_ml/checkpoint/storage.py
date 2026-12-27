@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
 import platform
+import shutil
+import warnings
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -77,17 +80,148 @@ def _manifest(directory, step, layout, experiment_id):
     (directory / "manifest.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def save_v2(snapshot, scopes, path, step, config=None, *, experiment_id=None):
-    directory = Path(path)
-    directory.mkdir(parents=True, exist_ok=True)
-    layout = _write_parts(directory, snapshot, scopes, config)
-    if world_size() > 1:
-        dist.barrier()
-    if is_main_process():
-        _manifest(directory, step, layout, experiment_id or uuid4().hex)
-    if world_size() > 1:
-        dist.barrier()
-    return directory
+def _collect(value):
+    if world_size() == 1:
+        return [value]
+    results = [None] * world_size()
+    dist.all_gather_object(results, value)
+    return results
+
+
+def coordinated(action, *, main_only=False):
+    """Передаём только ошибки и небольшие метаданные. Тайм-аут задаёт группа DDP."""
+    if world_size() == 1:
+        return action()
+    result = error = None
+    if not main_only or is_main_process():
+        try:
+            result = action()
+        except Exception as exc:
+            error = f"rank {rank()}: {type(exc).__name__}: {exc}"
+    replies = _collect((error, result if main_only else None))
+    for failure, _ in replies:
+        if failure:
+            raise RuntimeError(failure)
+    return replies[0][1] if main_only else result
+
+
+def _sync(path):
+    # На POSIX синхронизируем также записи каталога после rename.
+    if path.is_dir() and os.name != "posix":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _pointer(path, data):
+    temporary = path.with_name(f".last-{uuid4().hex}")
+    try:
+        temporary.write_text(json.dumps(data), encoding="utf-8")
+        _sync(temporary)
+        temporary.replace(path)
+        _sync(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _history(root, experiment_id):
+    # История содержит только опубликованные поколения этого эксперимента.
+    try:
+        index = json.loads((root / "last.json").read_text(encoding="utf-8"))
+        if index["experiment_id"] == experiment_id:
+            return [n for n in index["history"] if _valid_name(n)]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return []
+
+
+def _valid_name(name):
+    return isinstance(name, str) and Path(name).name == name and not name.startswith(".")
+
+
+def _publish(temp, target, step, layout, experiment_id, keep):
+    root = target.parent
+    previous = _history(root, experiment_id)
+    for part in temp.iterdir():
+        _sync(part)
+    _manifest(temp, step, layout, experiment_id)
+    _sync(temp / "manifest.json")
+    _sync(temp)
+    # Повтор того же шага не перезаписывает существующий каталог.
+    if target.exists():
+        target = root / f"{target.name}_{uuid4().hex}"
+    temp.rename(target)
+    _sync(root)
+    history = [target.name, *previous]
+    _pointer(root / "last.json", dict(path=target.name, step=step, experiment_id=experiment_id,
+                                      history=history[:keep]))
+    if keep is not None:
+        for name in history[keep:]:
+            old = root / name
+            try:
+                info = json.loads((old / "manifest.json").read_text(encoding="utf-8"))
+                if info["experiment_id"] == experiment_id and old != target:
+                    shutil.rmtree(old)
+            except (OSError, KeyError, ValueError, TypeError) as exc:
+                warnings.warn(f"Не удалось очистить {old}: {exc}")
+    return target
+
+
+def save_v2(snapshot, scopes, path, step, config=None, *, experiment_id=None, keep=None):
+    if keep is not None and (type(keep) is not int or keep < 1):
+        raise ValueError("keep должен быть положительным")
+    path = Path(path)
+    if len(set(_collect((step, str(path.absolute()))))) != 1:
+        raise ValueError("Процессы выбрали разные шаги или каталоги")
+
+    def prepare():
+        temp = path.with_name(f".{path.name}-{uuid4().hex}.tmp")
+        temp.mkdir(parents=True)
+        return temp, experiment_id or uuid4().hex
+
+    temp, identity = coordinated(prepare, main_only=True)
+    try:
+        layout = coordinated(lambda: _write_parts(temp, snapshot, scopes, config))
+        return coordinated(lambda: _publish(temp, path, step, layout, identity, keep), main_only=True)
+    finally:
+        if is_main_process() and temp.exists():
+            shutil.rmtree(temp, ignore_errors=True)
+
+
+def resolve(path):
+    """Откат разрешён только при автоматическом поиске, до проверки конфигурации."""
+    path = Path(path)
+    if path.name == "last":
+        path = path.parent / "checkpoints" / "last.json"
+    if path.name != "last.json":
+        return path
+    root = path.parent
+    try:
+        index = json.loads(path.read_text(encoding="utf-8"))
+        entries = [index["path"], *index["history"]]
+        identity = index["experiment_id"]
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        warnings.warn(f"Не удалось прочитать {path}: {exc}. Поиск по каталогам")
+        entries = [d.name for d in sorted(root.glob("step_*"), key=lambda p: p.stat().st_mtime_ns,
+                                          reverse=True) if d.is_dir()]
+        identity = None
+    for name in dict.fromkeys(entries):
+        if not _valid_name(name):
+            continue
+        try:
+            data = verify(root / name)
+            if identity is not None and data["experiment_id"] != identity:
+                continue
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            warnings.warn(f"Пропускаем {name}: {exc}")
+            continue
+        if name != entries[0] or identity is None:
+            warnings.warn(f"Восстановление из {name}, фактический шаг {data['step']}")
+        return root / name
+    raise ValueError(f"Нет исправных снимков для {path}")
 
 
 def verify(directory):

@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 
 from .rng import capture_rng, restore_rng
-from .storage import read_v2, save_v2
+from .storage import read_v2, resolve, save_v2
 
 
 def save_checkpoint(engine, path):
@@ -61,7 +61,7 @@ def load_checkpoint(engine, path):
 
 def read_checkpoint(path):
     # Full training state содержит Python RNG: загружать только доверенные локальные файлы.
-    path = Path(path)
+    path = resolve(path)
     if path.is_dir():
         return read_v2(path)
     state = torch.load(path, map_location="cpu", weights_only=False)
