@@ -117,7 +117,8 @@ class Engine:
 
     def load_state_dict(self, state, strict=True):
         """Восстанавливает модули после setup, сохраняя явные границы владения."""
-        if strict and set(state) != set(self.modules):
+        ignored = {n for n, scope in self.checkpoint_scopes().items() if scope == "none"}
+        if strict and set(state) - ignored != set(self.modules) - ignored:
             raise ValueError("Checkpoint module names differ from configuration")
         for name, value in state.items():
             if name in self.modules:

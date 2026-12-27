@@ -1,11 +1,18 @@
 """Checkpoint I/O вне Engine: общий state protocol и воспроизводимый RNG."""
 
 from pathlib import Path
-import random
+
 import torch
+
+from .rng import capture_rng, restore_rng
+from .storage import read_v2, save_v2
 
 
 def save_checkpoint(engine, path):
+    # Старые имена файлов сохраняют формат 0.6. Для v2 передают каталог.
+    if not Path(path).suffix:
+        return save_v2(engine.state_dict, engine.checkpoint_scopes, path,
+                       engine.context.data.get("run.step", 0), engine.config)
     return save_snapshot(engine.state_dict(), path)
 
 
@@ -18,20 +25,7 @@ def save_snapshot(modules, path):
 
 
 def _write(modules, path):
-    state = dict(
-        format_version=1,
-        modules=modules,
-        python_rng=random.getstate(),
-        torch_rng=torch.get_rng_state(),
-    )
-    if torch.cuda.is_available():
-        state["cuda_rng"] = torch.cuda.get_rng_state_all()
-    try:
-        import numpy as np
-
-        state["numpy_rng"] = np.random.get_state()
-    except ImportError:
-        pass
+    state = dict(format_version=1, modules=modules, **capture_rng())
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
@@ -67,18 +61,10 @@ def load_checkpoint(engine, path):
 
 def read_checkpoint(path):
     # Full training state содержит Python RNG: загружать только доверенные локальные файлы.
+    path = Path(path)
+    if path.is_dir():
+        return read_v2(path)
     state = torch.load(path, map_location="cpu", weights_only=False)
     if state.get("format_version") != 1:
         raise ValueError("Unknown checkpoint format")
     return state
-
-
-def restore_rng(state):
-    random.setstate(state["python_rng"])
-    torch.set_rng_state(state["torch_rng"])
-    if "cuda_rng" in state and torch.cuda.is_available():
-        torch.cuda.set_rng_state_all(state["cuda_rng"])
-    if "numpy_rng" in state:
-        import numpy as np
-
-        np.random.set_state(state["numpy_rng"])
