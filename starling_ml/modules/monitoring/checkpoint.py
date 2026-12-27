@@ -80,6 +80,9 @@ class LoadCheckpoint(Module):
         state = read_checkpoint(path)
         self._restore(compatible_state(state, path, self._source_config()))
         restore_rng(state)
+        step = state.get("manifest", {}).get("step", state["modules"].get("run", {}).get("run.step"))
+        self.signal("checkpoint_loaded", path=str(path), step=step)
+        restore_rng(state)
 
 
 class CheckpointManager(Module):
@@ -110,6 +113,27 @@ class CheckpointManager(Module):
         self.identity = uuid4().hex
         self.requested = self.ending = self.queued = False
         self.last_step = None
+        self.interrupted = False
+        self.handlers = {}
+
+    def ready(self):
+        import signal
+        import threading
+
+        if threading.current_thread() is threading.main_thread():
+            for kind in (signal.SIGINT, signal.SIGTERM):
+                self.handlers[kind] = signal.signal(kind, self._interrupt)
+
+    def _interrupt(self, signum, frame):
+        # В обработчике ОС нельзя входить в DDP или писать файлы.
+        self.interrupted = True
+
+    def close(self):
+        import signal
+
+        for kind, handler in getattr(self, "handlers", {}).items():
+            signal.signal(kind, handler)
+        self.handlers = {}
 
     def state_dict(self):
         return {"experiment_id": self.identity}
@@ -120,11 +144,20 @@ class CheckpointManager(Module):
     def reaction(self, signal, source=None, **payload):
         if signal == "checkpoint_requested":
             self.requested = True
+        if signal == "step_skipped":
+            # Пропуск не меняет счётчик. Запрос снимка ждёт успешного шага.
+            self._after_settled(self._skipped)
         if signal in ("step_finalized", "run_end"):
             self.ending |= signal == "run_end"
             if not self.queued:
                 self.queued = True
                 self._after_settled(self._save)
+
+    def _skipped(self):
+        from ...distributed import global_any
+
+        if global_any(self.interrupted) and not global_any(not self._checkpoint_ready()):
+            self.signal("run_interrupted")
 
     def _save(self):
         from ...checkpoint.storage import save_v2
@@ -132,11 +165,16 @@ class CheckpointManager(Module):
 
         self.queued = False
         step = int(self.context[self.step_key])
-        due = self.requested or (self.ending and self.on_exit)
+        stopping = global_any(self.interrupted)
+        due = self.requested or stopping or (self.ending and self.on_exit)
         if is_main_process():
             due |= bool(self.every and step > 0 and step % self.every == 0)
             due |= bool(self.interval and self.clock() - self.last_time >= self.interval)
         if not global_any(due) or self.last_step == step:
+            return
+        if global_any(not self._checkpoint_ready()):
+            # Даже если генератор готов, дискриминатор может ещё копить градиенты.
+            self.requested = True
             return
 
         path = save_v2(self._snapshot, self._scopes, self.directory / f"step_{step}",
@@ -146,3 +184,5 @@ class CheckpointManager(Module):
         if is_main_process():
             self.last_time = self.clock()
         self.signal("checkpoint_saved", step=step, path=str(path))
+        if stopping and not self.ending:
+            self.signal("run_interrupted")

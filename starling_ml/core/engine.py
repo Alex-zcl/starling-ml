@@ -106,6 +106,10 @@ class Engine:
         """Состояние принадлежит модулям: ядро не знает optimizer или scheduler."""
         return {name: module.state_dict() for name, module in self.modules.items()}
 
+    def _checkpoint_ready(self):
+        # Любой владелец незавершённого состояния может отложить общий снимок.
+        return all(module.checkpoint_ready() for module in self.modules.values())
+
     def checkpoint_scopes(self, state=None):
         """Области описывают хранение. Синхронизацией по-прежнему управляет модуль."""
         scopes = {}
@@ -195,6 +199,7 @@ class Engine:
             module._after_ready = self._ready_callbacks.append
             module._after_settled = self._settled.append
             module._source_config = lambda: self.source_config
+            module._checkpoint_ready = self._checkpoint_ready
             module._scopes = self.checkpoint_scopes
             module._snapshot = self.state_dict
             module._restore = self.load_state_dict

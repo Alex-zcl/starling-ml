@@ -63,6 +63,8 @@ def load_checkpoint(engine, path):
         engine.setup()
         coordinated(lambda: engine.load_state_dict(modules))
         restore_rng(state)
+        engine.signal("checkpoint_loaded", path=str(path), step=engine.context.data.get("run.step", 0))
+        restore_rng(state)
     except BaseException as error:
         # Частично восстановленный экземпляр нельзя использовать повторно.
         engine._close(error)

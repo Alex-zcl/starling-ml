@@ -228,6 +228,9 @@ class PhaseManager(Module):
         self._finalize_step()
         self.signal("phases_completed", step=self.context[self.run_step_key])
 
+    def checkpoint_ready(self):
+        return not self.pending_step and not self.context[self.due_key]
+
     def state_dict(self):
         keys = (
             self.name_key,

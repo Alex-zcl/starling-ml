@@ -54,6 +54,10 @@ class Module:
     def close(self):
         """Освобождает ресурсы; реализация должна быть идемпотентной."""
 
+    def checkpoint_ready(self):
+        """Можно ли сохранить модуль без промежуточного графа?"""
+        return True
+
     def state_dict(self):
         """Stateful-модуль явно описывает своё состояние вместо pickle всего объекта."""
         if not hasattr(self.context, "creates"):

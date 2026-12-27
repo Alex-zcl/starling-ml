@@ -59,7 +59,13 @@ class RunManager(Module):
         self.context[stop] = self.max_steps <= 0
 
     def reaction(self, signal, source=None, **payload):
-        if self.defer_finish:
+        if signal == "run_interrupted":
+            # Снимок уже сделан. Не запускаем внеплановую финальную валидацию.
+            if self.defer_finish:
+                self._finish_v04()
+            else:
+                self._finish_v03()
+        elif self.defer_finish:
             self._reaction_v04(signal)
         else:
             self._reaction_v03(signal)
