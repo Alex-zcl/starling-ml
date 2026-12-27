@@ -10,7 +10,6 @@ backward. Без группы действует тот же контракт д
 from contextlib import contextmanager
 from datetime import timedelta
 import os
-import warnings
 import torch
 import torch.distributed as dist
 from .core.module import Module
@@ -128,6 +127,7 @@ class DistributedModel(Module):
     def setup(self, model, output="model.instance", find_unused_parameters=False):
         if not dist.is_initialized():
             raise RuntimeError("Initialize distributed_session before Engine.setup")
+        self.model = model
         device = next(model.parameters()).device
         ids = [device.index] if device.type == "cuda" else None
         self.context[output] = torch.nn.parallel.DistributedDataParallel(
@@ -137,6 +137,13 @@ class DistributedModel(Module):
             # Uneven validation ranks не должны синхронизировать buffers на forward.
             broadcast_buffers=False,
         )
+
+    @torch.no_grad()
+    def reaction(self, signal, source=None, **payload):
+        if signal == "validation_start":
+            # Переносим, например, статистики BatchNorm один раз до неравного обхода.
+            for buffer in self.model.buffers():
+                dist.broadcast(buffer, src=0)
 
     def state_dict(self):
         # Weights сохраняет исходный factory: дублирование DDP prefix не требуется.
@@ -153,8 +160,6 @@ def distributed_config(config, device=None):
         m["class"].endswith(".SegmentationDetectionMetrics") for m in config["modules"].values()
     ):
         raise ValueError("SegmentationDetectionMetrics пока считает только локальные значения")
-    if "validation_batch" in config["modules"]:
-        warnings.warn("Каждый процесс пройдёт всю валидационную выборку", stacklevel=2)
     result = deepcopy(config)
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     result["constants"]["device"] = device or (
@@ -169,5 +174,13 @@ def distributed_config(config, device=None):
     result["contracts"]["ddp"] = dict(
         reads=["model.placed"], mutates=["model.placed"], creates=["model.instance"]
     )
-    result["modules"]["batch"]["params"]["distributed"] = True
+    # Внешний DataLoader отвечает за свой sampler. Явное False оставляет
+    # предварительно разбитый dataset без второго разбиения.
+    for name in ("batch", "validation_batch"):
+        source = result["modules"].get(name)
+        if source and source["class"] == "starling_ml.modules.data.general.BatchSource":
+            params = source["params"]
+            params.setdefault("distributed", True)
+            if name == "validation_batch" and params.get("drop_last"):
+                raise ValueError("Для точной валидации требуется drop_last=False")
     return result

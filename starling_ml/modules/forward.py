@@ -55,7 +55,13 @@ class Forward(Module):
             else nullcontext()
         )
         with torch.set_grad_enabled(self.grad), autocast:
-            result = self.model(*args, **kwargs)
+            model = self.model
+            # При разной длине валидации нельзя вызывать коллективные операции DDP.
+            if not self.training and not self.grad and isinstance(
+                model, torch.nn.parallel.DistributedDataParallel
+            ):
+                model = model.module
+            result = model(*args, **kwargs)
 
         if self.outputs:
             for context_key, selector in self.outputs.items():

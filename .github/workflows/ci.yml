@@ -51,6 +51,9 @@ jobs:
       - name: Run the standard training pipeline on two processes
         run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_distributed.py
 
+      - name: Check uneven validation and buffers
+        run: python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_partition.py
+
   package:
     runs-on: ubuntu-latest
     steps:

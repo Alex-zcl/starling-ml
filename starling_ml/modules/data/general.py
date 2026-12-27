@@ -61,6 +61,9 @@ class BatchSource(Module):
             order = order[self.rank :: self.world]
         self.order = order
         self.cursor = 0
+        # На конечном обходе пустой rank сразу вернёт StopIteration.
+        if self.distributed and not self.cycle and not order:
+            return
         if not order or (self.drop_last and len(order) < self.batch_size):
             raise ValueError("Rank has no usable batch")
 
