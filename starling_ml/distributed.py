@@ -1,25 +1,114 @@
-"""DDP запускается снаружи Engine; один и тот же config работает на каждом rank."""
+"""DDP запускается снаружи Engine; один и тот же config работает на каждом rank.
+
+Операции принимают плотные тензоры одинаковой формы и dtype на устройстве
+своего процесса (CPU для Gloo, CUDA для NCCL). Числовые редукции поэлементны,
+входы не меняются. Для целых mean даёт вещественный тензор. Только sum и mean
+сохраняют граф. Все участники вызывают операции в одном порядке, в том числе
+backward. Без группы действует тот же контракт для одного участника.
+"""
 
 from contextlib import contextmanager
 from datetime import timedelta
 import os
 import warnings
 import torch
+import torch.distributed as dist
 from .core.module import Module
+
+from .ops.objectives import global_sum
+
+
+def _active():
+    return dist.is_available() and dist.is_initialized()
 
 
 def is_main_process():
     """Общий журнал ведёт один процесс, даже если обучение распределено."""
-    import torch.distributed as dist
+    return not _active() or dist.get_rank() == 0
 
-    return not dist.is_initialized() or dist.get_rank() == 0
+
+def global_mean(value):
+    """Поэлементное среднее по процессам с поддержкой autograd."""
+    return global_sum(value) / (dist.get_world_size() if _active() else 1)
+
+
+def _reduce(value, op):
+    result = value.detach().contiguous().clone()
+    if _active():
+        dist.all_reduce(result, op=op)
+    return result
+
+
+def global_min(value):
+    """Поэлементный минимум без графа градиентов."""
+    return _reduce(value, dist.ReduceOp.MIN)
+
+
+def global_max(value):
+    """Поэлементный максимум без графа градиентов."""
+    return _reduce(value, dist.ReduceOp.MAX)
+
+
+def _flags(value, op):
+    if isinstance(value, bool):
+        device = "cuda" if _active() and dist.get_backend() == "nccl" else "cpu"
+        return bool(_reduce(torch.tensor(value, device=device), op))
+    return _reduce(value.bool(), op)
+
+
+def global_any(value):
+    """Логическое ИЛИ для bool либо поэлементно для тензора."""
+    return _flags(value, dist.ReduceOp.MAX)
+
+
+def global_all(value):
+    """Логическое И для bool либо поэлементно для тензора."""
+    return _flags(value, dist.ReduceOp.MIN)
+
+
+def broadcast(value, src=0):
+    """Копия тензора процесса src на каждом процессе, без графа."""
+    if not 0 <= src < (dist.get_world_size() if _active() else 1):
+        raise ValueError(f"Недоступный источник broadcast: {src}")
+    result = value.detach().contiguous().clone()
+    if _active():
+        dist.broadcast(result, src)
+    return result
+
+
+def gather(value):
+    """Список тензоров в порядке rank на каждом процессе, без графа."""
+    value = value.detach().contiguous()
+    if not _active():
+        return [value.clone()]
+    result = [torch.empty_like(value) for _ in range(dist.get_world_size())]
+    dist.all_gather(result, value)
+    return result
+
+
+class Synchronize(Module):
+    """Применяет общую операцию к текущему локальному накопителю."""
+
+    def setup(self, input, output, operation="sum", src=0):
+        operations = dict(
+            sum=global_sum, mean=global_mean, min=global_min, max=global_max,
+            any=global_any, all=global_all, broadcast=broadcast, gather=gather,
+        )
+        if input == output:
+            raise ValueError("Для результата нужен отдельный ключ")
+        if operation not in operations:
+            raise ValueError(f"Неизвестная операция синхронизации: {operation}")
+        self.input, self.output = input, output
+        self.operation = operations[operation]
+        self.options = {"src": src} if operation == "broadcast" else {}
+
+    def __call__(self):
+        self.context[self.output] = self.operation(self.context[self.input], **self.options)
 
 
 @contextmanager
 def distributed_session(backend=None, timeout_seconds=120):
     """Используйте внутри torchrun; владение process group ограничено контекстом."""
-    import torch.distributed as dist
-
     owned = not dist.is_initialized()
     if owned:
         backend = backend or ("nccl" if torch.cuda.is_available() else "gloo")
@@ -37,8 +126,6 @@ class DistributedModel(Module):
     """Обёртка после device placement, до optimizer; raw model остаётся владельцем weights."""
 
     def setup(self, model, output="model.instance", find_unused_parameters=False):
-        import torch.distributed as dist
-
         if not dist.is_initialized():
             raise RuntimeError("Initialize distributed_session before Engine.setup")
         device = next(model.parameters()).device

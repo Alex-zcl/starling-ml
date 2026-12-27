@@ -6,13 +6,35 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 from starling_ml.ops.pointwise import categorical_loss_objective
-from starling_ml.ops.losses import overlap_objective
+from starling_ml.ops.objectives import global_sum
+from starling_ml import distributed as sync
 
 
 def worker(rank, rendezvous, output):
     dist.init_process_group('gloo', init_method='file://' + rendezvous, rank=rank, world_size=2, timeout=timedelta(seconds=20))
     try:
         torch.set_num_threads(1)
+        local = torch.tensor(([2, 0, 5], [1, 4, 3])[rank])
+        before = local.clone()
+        for _ in range(2):
+            torch.testing.assert_close(global_sum(local), torch.tensor([3, 4, 8]))
+            torch.testing.assert_close(local, before)
+        context = {"local": local}
+        module = sync.Synchronize(context)
+        module.setup("local", "total")
+        for _ in range(2):
+            module()
+            torch.testing.assert_close(context["total"], torch.tensor([3, 4, 8]))
+        left, right = torch.tensor([2, 0, 5]), torch.tensor([1, 4, 3])
+        torch.testing.assert_close(sync.gather(local), [left, right])
+        torch.testing.assert_close(sync.broadcast(local, src=1), right)
+        torch.testing.assert_close(sync.global_mean(local), (left + right) / 2)
+        torch.testing.assert_close(sync.global_min(local), torch.minimum(left, right))
+        torch.testing.assert_close(sync.global_max(local), torch.maximum(left, right))
+        torch.testing.assert_close(sync.global_all(local), left.bool() & right.bool())
+        assert sync.global_any(rank == 1) and not sync.global_all(rank == 1)
+        assert sync.is_main_process() == (rank == 0)
+        torch.testing.assert_close(local, before)
         torch.manual_seed(19)
         model=torch.nn.Linear(4,3,bias=False).double()
         model=torch.nn.parallel.DistributedDataParallel(model)
@@ -27,6 +49,11 @@ def worker(rank, rendezvous, output):
 
 
 def main():
+    x = torch.tensor([1., 2.], requires_grad=True)
+    total = global_sum(x)
+    torch.testing.assert_close(total, x)
+    total.sum().backward()
+    torch.testing.assert_close(x.grad, torch.ones_like(x))
     with tempfile.TemporaryDirectory() as d:
         output=str(Path(d)/'result.pt')
         mp.spawn(worker,args=(str(Path(d)/'rendezvous'),output),nprocs=2,join=True)
