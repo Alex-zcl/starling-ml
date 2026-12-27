@@ -35,6 +35,12 @@ def worker(rank, rendezvous, output):
         assert sync.global_any(rank == 1) and not sync.global_all(rank == 1)
         assert sync.is_main_process() == (rank == 0)
         torch.testing.assert_close(local, before)
+        # Производные процессов различаются. Backward суммы тоже должен их сложить.
+        x = local.float().requires_grad_()
+        y = global_sum(x)
+        ((rank + 1) * y.sum()).backward()
+        torch.testing.assert_close(x.grad, torch.full_like(x, 3.))
+        torch.testing.assert_close(x.detach(), before.float())
         torch.manual_seed(19)
         model=torch.nn.Linear(4,3,bias=False).double()
         model=torch.nn.parallel.DistributedDataParallel(model)

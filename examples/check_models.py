@@ -76,7 +76,7 @@ def check_heads(device, rank, mode):
     before = [p.detach().clone() for p in model.parameters()]
     raw = model
     if dist.is_initialized():
-        model = nn.parallel.DistributedDataParallel(model, broadcast_buffers=False)
+        model = nn.parallel.DistributedDataParallel(model)
     ctx = {"count": 2}
     forward = Forward(ctx)
     forward.setup(model, input="x", outputs={"left": 0, "right": 1})

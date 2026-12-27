@@ -11,6 +11,17 @@ def distillation_objective(student,teacher,temperature=2.):
     return mean_objective(loss.sum(),loss.new_tensor(loss.numel()),("distillation",temperature))
 
 
+def _gather_candidates(value, group):
+    """Собираем кандидатов InfoNCE с градиентами по всей группе."""
+    try:
+        from torch.distributed.functional_collectives import all_gather_single
+    except ImportError:
+        from torch.distributed.nn.functional import all_gather
+
+        return torch.cat(all_gather(value, group=group))
+    return all_gather_single(value.contiguous(), 0, group=group)
+
+
 def contrastive_objective(first,second,temperature=.1,global_negatives=False):
     if temperature<=0 or first.shape!=second.shape:raise ValueError("Invalid contrastive pair")
     first=F.normalize(stable(first),dim=-1);second=F.normalize(stable(second),dim=-1)
@@ -22,8 +33,8 @@ def contrastive_objective(first,second,temperature=.1,global_negatives=False):
             size=torch.tensor(first.shape[0],device=first.device);sizes=[torch.zeros_like(size) for _ in range(dist.get_world_size())]
             dist.all_gather(sizes,size)
             if len({int(v) for v in sizes})!=1:raise ValueError("global_negatives requires equal rank batch sizes")
-            from torch.distributed.nn.functional import all_gather
-            candidates_first=torch.cat(all_gather(first));candidates_second=torch.cat(all_gather(second))
+            candidates_first = _gather_candidates(first, dist.group.WORLD)
+            candidates_second = _gather_candidates(second, dist.group.WORLD)
             offset=dist.get_rank()*first.shape[0]
     labels=torch.arange(first.shape[0],device=first.device)+offset
     loss=(F.cross_entropy(first@candidates_second.T/temperature,labels,reduction="none")+

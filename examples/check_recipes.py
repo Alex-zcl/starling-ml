@@ -84,14 +84,20 @@ def check_randomness(device):
 
 def check_negatives(device):
     # У локального InfoNCE четыре кандидата, при global_negatives — все восемь.
-    first = torch.arange(32, dtype=torch.float64, device=device).reshape(8, 4) + 1
-    second = first.flip(1)
+    first = (torch.arange(32, dtype=torch.float64, device=device).reshape(8, 4) + 1).requires_grad_()
+    second = first.detach().flip(1).requires_grad_()
     part = slice(dist.get_rank(), None, 2)
     local = contrastive_objective(first[part], second[part]).value(distributed=True)
-    pooled = contrastive_objective(first[part], second[part], global_negatives=True)
+    inputs = first[part], second[part]
+    pooled = contrastive_objective(*inputs, global_negatives=True).value(distributed=True)
     expected = contrastive_objective(first, second).value()
-    torch.testing.assert_close(pooled.value(distributed=True), expected)
+    torch.testing.assert_close(pooled, expected)
     assert not torch.isclose(local, expected)
+    # При сравнении входов вручную учитываем усреднение градиентов параметров в DDP.
+    actual = torch.autograd.grad(pooled, inputs)
+    reference = torch.autograd.grad(expected, (first, second))
+    for grad, full in zip(actual, reference):
+        torch.testing.assert_close(grad / dist.get_world_size(), full[part])
 
 
 if __name__ == "__main__":

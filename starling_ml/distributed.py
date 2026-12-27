@@ -9,6 +9,7 @@ backward. Без группы действует тот же контракт д
 
 from contextlib import contextmanager
 from datetime import timedelta
+import inspect
 import os
 import torch
 import torch.distributed as dist
@@ -156,12 +157,16 @@ class DistributedModel(Module):
         self.model = model
         device = next(model.parameters()).device
         ids = [device.index] if device.type == "cuda" else None
-        self.context[output] = torch.nn.parallel.DistributedDataParallel(
+        # У разных версий PyTorch разные имена флага. Внутри неравного
+        # обхода валидации не должно быть обмена буферами на каждом forward.
+        ddp = torch.nn.parallel.DistributedDataParallel
+        params = inspect.signature(ddp).parameters
+        flag = "forward_sync_buffers" if "forward_sync_buffers" in params else "broadcast_buffers"
+        self.context[output] = ddp(
             model,
             device_ids=ids,
             find_unused_parameters=find_unused_parameters,
-            # Uneven validation ranks не должны синхронизировать buffers на forward.
-            broadcast_buffers=False,
+            **{flag: False},
         )
 
     @torch.no_grad()
