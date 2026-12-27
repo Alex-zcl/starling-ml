@@ -2,7 +2,8 @@
 import torch
 import torch.distributed as dist
 
-from starling_ml.distributed import DistributedModel, distributed_session, gather
+from starling_ml import Engine, get_config
+from starling_ml.distributed import DistributedModel, distributed_config, distributed_session, gather
 from starling_ml.modules.data.general import BatchSource
 from starling_ml.modules.forward import Forward
 
@@ -39,6 +40,27 @@ def check_partition():
             assert [int(x) for x in gather(torch.tensor(count))] == batches
 
 
+def check_pre_sharded():
+    rank = dist.get_rank()
+    cfg = get_config("segmentation_validation", max_steps=1)
+    cfg["modules"]["validation_batch"]["params"]["distributed"] = False
+    sizes = cfg["modules"]["validation_dataset"]["params"]["kwargs"]
+    for size in (1, 5):
+        sizes["size"] = size if rank == 0 else 0
+        engine = Engine(distributed_config(cfg, "cpu")).run()
+        assert engine.modules["validation_batch"].order == list(range(sizes["size"]))
+        losses = gather(torch.tensor(engine.context.data["metrics.validation.loss"]))
+        torch.testing.assert_close(losses[0], losses[1])
+    sizes["size"] = 0
+    try:
+        Engine(distributed_config(cfg, "cpu")).setup()
+    except ValueError as error:
+        assert "Nonempty" in str(error)
+    else:
+        raise AssertionError("Пустую на всех процессах валидацию нужно отклонить")
+
+
 if __name__ == "__main__":
     with distributed_session("gloo"):
         check_partition()
+        check_pre_sharded()

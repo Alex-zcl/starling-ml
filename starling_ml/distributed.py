@@ -226,7 +226,10 @@ def distributed_config(config, device=None):
         source = result["modules"].get(name)
         if source and issubclass(classes[name], BatchSource):
             params = source["params"]
-            params.setdefault("distributed", True)
-            if name == "validation_batch" and params.get("drop_last"):
-                raise ValueError("Для точной валидации требуется drop_last=False")
+            params.setdefault("distributed", not params.get("pre_sharded", False))
+            if name == "validation_batch":
+                if params.get("drop_last"):
+                    raise ValueError("Для точной валидации требуется drop_last=False")
+                if params["distributed"] is False:
+                    params["pre_sharded"] = True
     return result

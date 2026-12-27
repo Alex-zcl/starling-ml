@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, patch
 import torch
 import torch.distributed as dist
 
-from starling_ml import Module, compose, get_config, get_experiment_config, launch, module_fragment
-from starling_ml.checkpoint import read_checkpoint
-from starling_ml.distributed import distributed_session, gather, is_main_process
+from starling_ml import Engine, Module, compose, get_config, get_experiment_config, launch, module_fragment
+from starling_ml.checkpoint import load_checkpoint, read_checkpoint, save_rank_snapshot
+from starling_ml.distributed import distributed_config, distributed_session, gather, is_main_process
 from starling_ml.modules.optimization import OptimizationManager
 
 
@@ -153,6 +153,28 @@ def check_logging(directory):
     assert len((path / "experiment/experiment.log").read_text().splitlines()) == 3
 
 
+def check_resume(directory, rank):
+    for task in ("segmentation_validation", "diffusion"):
+        cfg = get_config(task, max_steps=4)
+        reference = launch(cfg).context.data
+        state = launch(get_config(task, max_steps=2)).state_dict()
+        if task == "segmentation_validation":
+            # Воспроизводим старый формат завершённого курсора из 0.5.0.
+            validation = state["validation_batch"]
+            n = validation["dataset_length"]
+            validation.pop("distributed")
+            validation.update(order=list(range(n)), cursor=n, world=1, rank=0)
+        path = str(Path(directory) / (task + "-{rank}.pt"))
+        save_rank_snapshot(state, path)
+        engine = Engine(distributed_config(cfg, "cpu"))
+        resumed = load_checkpoint(engine, path.format(rank=rank)).run().context.data
+        assert resumed["run.step"] == 4
+        torch.testing.assert_close(resumed["model.raw"].state_dict(),
+                                   reference["model.raw"].state_dict(), rtol=0, atol=0)
+        key = "metrics.validation.loss" if task == "segmentation_validation" else "batch.noise_target"
+        torch.testing.assert_close(resumed[key], reference[key], rtol=0, atol=0)
+
+
 def run_workers(directory):
     for mode in ("normal", "failure"):
         result = subprocess.run(
@@ -182,3 +204,5 @@ if __name__ == "__main__":
             check_boundary_stop()
             check_nonfinite(rank)
             check_logging(sys.argv[2])
+            if dist.is_initialized():
+                check_resume(sys.argv[2], rank)
