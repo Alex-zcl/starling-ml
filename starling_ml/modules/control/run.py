@@ -14,6 +14,9 @@ class RunManager(Module):
     сохраняется lifecycle 0.3 для старых YAML-конфигов.
     """
 
+    # Счётчики согласованы на общей границе шага.
+    checkpoint_scope = "shared"
+
     def setup(
         self,
         max_steps,

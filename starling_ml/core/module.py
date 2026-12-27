@@ -20,6 +20,9 @@ class Module:
     Внутри модуля можно вызвать global_sum из starling_ml.distributed напрямую.
     """
 
+    # Даже у одинаковых сетей буферы и накопители могут различаться между процессами.
+    checkpoint_scope = "local"
+
     def __init__(self, context):
         self.context = context
         self.name = None

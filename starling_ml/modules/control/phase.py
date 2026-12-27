@@ -10,6 +10,9 @@ from ...core.validation import count
 class PhaseManager(Module):
     """Управляет train/validation-переходами, не считая optimizer steps."""
 
+    # Счётчики согласованы на общей границе шага.
+    checkpoint_scope = "shared"
+
     def setup(
         self,
         validate_every=0,

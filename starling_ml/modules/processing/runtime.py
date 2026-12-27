@@ -155,8 +155,11 @@ class Seed(Module):
 class PrepareModel(Module):
     """Выходная ссылка гарантирует device placement до создания optimizer."""
 
-    def setup(self, model, output="model.instance", device="cpu", save_weights=True):
-        self.save_weights = save_weights
+    def setup(self, model, output="model.instance", device="cpu", save_weights=None):
+        # Если сеть пришла по ссылке, её уже сохраняет исходная фабрика.
+        ref = getattr(self, "_params", {}).get("model")
+        owned = not (isinstance(ref, str) and ref.startswith("$ctx:"))
+        self.save_weights = owned if save_weights is None else save_weights
         self.context[output] = model.to(device)
 
     def state_dict(self):

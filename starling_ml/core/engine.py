@@ -98,6 +98,23 @@ class Engine:
         """Состояние принадлежит модулям: ядро не знает optimizer или scheduler."""
         return {name: module.state_dict() for name, module in self.modules.items()}
 
+    def checkpoint_scopes(self, state=None):
+        """Области описывают хранение. Синхронизацией по-прежнему управляет модуль."""
+        scopes = {}
+        for name, module in self.modules.items():
+            scope = getattr(module, "checkpoint_scope", "local")
+            if isinstance(scope, dict):
+                if state is not None and not isinstance(state[name], dict):
+                    raise TypeError(f"{name}: для checkpoint_scope по ключам нужен словарь")
+                values = scope.values()
+            else:
+                values = [scope]
+            for value in values:
+                if value not in ("shared", "local", "none"):
+                    raise ValueError(f"{name}: неизвестный checkpoint_scope {value!r}")
+            scopes[name] = scope
+        return scopes
+
     def load_state_dict(self, state, strict=True):
         """Восстанавливает модули после setup, сохраняя явные границы владения."""
         if strict and set(state) != set(self.modules):
@@ -161,6 +178,8 @@ class Engine:
             module.name = name
             module._emit = self.signal
             module._after_signals = self._after.append
+            module._params = cfg.get("params", {})
+            module._scopes = self.checkpoint_scopes
             module._snapshot = self.state_dict
             module._restore = self.load_state_dict
             self.modules[name] = module
