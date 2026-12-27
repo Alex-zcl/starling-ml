@@ -4,6 +4,7 @@ import torch
 from torch.utils.data import default_collate
 from ...core.module import Module
 from ...core.validation import count
+from ...distributed import global_any
 from .loader import publish_batch
 
 
@@ -20,6 +21,7 @@ class BatchSource(Module):
         reset_on=None,
         distributed=False,
         collate_fn=None,
+        pre_sharded=False,
     ):
         self.dataset, self.outputs = dataset, outputs
         if isinstance(collate_fn, str):
@@ -32,8 +34,8 @@ class BatchSource(Module):
         self.shuffle = shuffle
         self.cycle = cycle
         self.drop_last = drop_last
-        if not len(dataset):
-            raise ValueError("Nonempty dataset and positive batch_size required")
+        if pre_sharded and (distributed or cycle or drop_last):
+            raise ValueError("Для pre_sharded нужен конечный обход без повторного разбиения и drop_last")
         self.generator = torch.Generator().manual_seed(seed)
         self.reset_on = set(reset_on or [])
         self.epoch = 0
@@ -41,12 +43,18 @@ class BatchSource(Module):
         self.distributed = distributed
         self.rank = 0
         self.world = 1
-        if distributed:
+        if distributed or pre_sharded:
             import torch.distributed as dist
 
             if not dist.is_initialized():
                 raise RuntimeError("Distributed BatchSource needs initialized process group")
             self.rank, self.world = dist.get_rank(), dist.get_world_size()
+        # У готовых частей проверяем наличие данных один раз на всех процессах.
+        has_data = len(dataset) > 0
+        if pre_sharded:
+            has_data = global_any(has_data)
+        if not has_data:
+            raise ValueError("Nonempty dataset and positive batch_size required")
         self._new_order()
 
     def _new_order(self):
@@ -61,6 +69,9 @@ class BatchSource(Module):
             order = order[self.rank :: self.world]
         self.order = order
         self.cursor = 0
+        # На конечном обходе пустой rank сразу вернёт StopIteration.
+        if not self.cycle and not order:
+            return
         if not order or (self.drop_last and len(order) < self.batch_size):
             raise ValueError("Rank has no usable batch")
 
@@ -94,13 +105,32 @@ class BatchSource(Module):
             dataset_length=len(self.dataset),
             rank=self.rank,
             world=self.world,
+            distributed=self.distributed,
             batch_size=self.batch_size,
             shuffle=self.shuffle,
             drop_last=self.drop_last,
             cycle=self.cycle,
         )
 
+    def _legacy_validation(self, state):
+        # В 0.5 каждый процесс проходил всю валидацию. Только на границе
+        # такого обхода можно безопасно заменить полный порядок локальной частью.
+        size = len(self.dataset)
+        return (
+            self.name == "validation_batch" and self.distributed and self.world > 1
+            and not self.cycle and not self.shuffle and not self.drop_last
+            and "validation_start" in self.reset_on and "distributed" not in state
+            and state["world"] == 1 and state["rank"] == 0
+            and state["dataset_length"] == size and state["cursor"] in (0, size)
+            and len(state["order"]) == size
+            and all(i == index for i, index in enumerate(state["order"]))
+        )
+
     def load_state_dict(self, state):
+        if self._legacy_validation(state):
+            order = state["order"][self.rank :: self.world]
+            state = dict(state, rank=self.rank, world=self.world, order=order,
+                         cursor=len(order) if state["cursor"] else 0)
         if (state["dataset_length"], state["rank"], state["world"]) != (
             len(self.dataset),
             self.rank,
@@ -108,7 +138,7 @@ class BatchSource(Module):
         ):
             raise ValueError("Resume requires same dataset length/rank/world size")
         # Старые файлы не содержат параметров разбиения. Для новых исключаем тихую смену батчей.
-        for key in ("batch_size", "shuffle", "drop_last", "cycle"):
+        for key in ("batch_size", "shuffle", "drop_last", "cycle", "distributed"):
             if key in state and state[key] != getattr(self, key):
                 raise ValueError(f"BatchSource: при resume изменён параметр {key}")
         self.order = state["order"]

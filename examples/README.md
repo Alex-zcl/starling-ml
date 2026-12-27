@@ -43,9 +43,10 @@ python examples/train_titanic.py path/to/train.csv
 
 ## Сегментация, генерация и Florence-2
 
-[check_integrations.py](check_integrations.py) выполняет по два обновления на CPU. Версии ниже соответствуют проверенному окружению Python 3.12 с PyTorch 2.8. Скрипт работает без доступа к хранилищам моделей после установки пакетов.
+[check_integrations.py](check_integrations.py) выполняет по два обновления на CPU. Версии ниже соответствуют отдельному окружению Python 3.12 с PyTorch 2.8.0+cpu и torchvision 0.23.0+cpu. Скрипт работает без доступа к хранилищам моделей после установки пакетов.
 
 ```bash
+python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -e '.[surfaces]' 'transformers==4.57.3' 'monai==1.5.1' 'diffusers==0.35.2' 'segmentation-models-pytorch==0.5.0'
 python examples/check_integrations.py
 ```
@@ -68,12 +69,36 @@ python examples/detection.py
 
 [detection.py](detection.py) оставляет исходные логиты для loss. Модуль DecodeQueries берёт наиболее вероятный класс каждого запроса, отбрасывает фон и ответы с вероятностью ниже 0.3. Для масок используется порог 0.5 после sigmoid. Затем считаем AP при одном IoU 0.5 на последнем учебном батче. Для полноценной оценки собирайте все батчи отдельной валидации в DetectionMetrics. COCO mAP требует другого протокола оценки.
 
-## Два процесса
+## Один и два процесса
 
 ```bash
 python examples/check_launcher.py
+python examples/check_recipes.py
 python examples/check_ddp.py
+python examples/check_control.py
 python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_distributed.py
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_partition.py
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_metrics.py
 ```
 
-Первый пример запускает два независимых эксперимента. Второй сравнивает loss и градиенты двух процессов Gloo с общим батчем. Третий запускает обучение одной модели через DDP. Для двух последних нужны разрешённые локальные сетевые соединения.
+Первый пример запускает два независимых эксперимента. Второй проверяет все
+стандартные конфиги локально. Остальным нужны разрешённые локальные сетевые
+соединения. В `check_control.py` один рабочий процесс намеренно падает. Родитель
+проверяет причину и завершение обоих процессов в пределах тайм-аута.
+
+## Проверка на двух GPU
+
+На машине с двумя GPU и сборкой PyTorch с CUDA и NCCL выполните следующие
+команды. Для выбора другой пары можно заменить индексы в первой команде.
+Для torchrun используется порядок видимых устройств.
+
+```bash
+python examples/check_cuda.py 0 1
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_models.py
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
+```
+
+Первая команда проверяет реальное устройство модели и данных, два шага с AMP,
+согласованность параметров и валидацию на пяти и одном объектах. Вторая проверяет
+GAN, два выхода, накопление и пропуск шага при переполнении. Третья сравнивает
+стандартные рецепты с одним процессом. Две последние команды доступны и на CPU.

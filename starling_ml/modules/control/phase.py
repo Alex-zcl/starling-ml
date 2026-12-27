@@ -1,6 +1,9 @@
 """Универсальный менеджер фаз поверх глобального RunManager."""
 
+import torch.distributed as dist
+
 from ...core.module import Module
+from ...distributed import global_any
 from ...core.validation import count
 
 
@@ -63,8 +66,14 @@ class PhaseManager(Module):
     def reaction(self, signal, source=None, **payload):
         if signal == "run_started":
             self._start_run()
+            if dist.is_initialized() and not self.completed and not self.context[self.due_key]:
+                self._after_signals(self._advance)
         elif self.completed:
             return
+        elif signal in {"step_finalized", "step_skipped"} and dist.is_initialized():
+            # Запрос мог прийти уже после решения о валидации. Все процессы
+            # проверяют очередь до чтения следующего батча, даже при пропуске.
+            self._after_signals(self._advance)
         elif signal == "run_step_end":
             self._train_step()
         elif signal in {"phase_completed", "validation_completed"}:
@@ -73,7 +82,9 @@ class PhaseManager(Module):
                 raise ValueError(f"Нельзя завершить неактивную фазу {phase}")
             self._finish_validation()
         elif signal == "run_finish_requested":
-            if not self.pending_step and not self.closing and not self.context[self.due_key]:
+            # Локальный запрос в DDP ждёт общей границы шага или валидации.
+            if (not dist.is_initialized() and not self.pending_step
+                    and not self.closing and not self.context[self.due_key]):
                 self._advance()
         elif signal == "phase_batch_completed":
             phase = payload.get("phase", self.context[self.name_key])
@@ -111,9 +122,23 @@ class PhaseManager(Module):
         # Даём расписаниям и обработчикам шага завершить работу до перехода.
         self._after_signals(self._advance)
 
+    def _finish_requested(self):
+        requested = self.context[self.finish_requested_key]
+        finishing = global_any(requested)
+        if finishing and not requested:
+            self.signal("stop_requested", reason="distributed")
+        return finishing
+
     def _advance(self):
         step = self.context[self.run_step_key]
-        finishing = self.context[self.finish_requested_key]
+        finishing = self._finish_requested()
+        if not self.pending_step:
+            if not finishing:
+                return
+            # После валидации новое окно ещё пусто. Повторный обход не нужен.
+            if not self.context[self.step_key]:
+                self._complete_all()
+                return
         periodic = self.validate_every > 0 and step % self.validate_every == 0
         validate = step > 0 and (periodic or (finishing and self.validate_at_end))
         if not validate and not finishing:
@@ -166,7 +191,7 @@ class PhaseManager(Module):
         self._after_signals(self._after_validation)
 
     def _after_validation(self):
-        if self.context[self.finish_requested_key]:
+        if self._finish_requested():
             self._complete_all()
         else:
             self.context[self.cycle_key] += 1

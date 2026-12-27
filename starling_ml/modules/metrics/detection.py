@@ -3,6 +3,7 @@
 import torch
 
 from ...core.module import Module
+from ...distributed import collective_device, global_sum
 
 
 class SegmentationDetectionMetrics(Module):
@@ -74,8 +75,10 @@ class SegmentationDetectionMetrics(Module):
     def _publish(self):
         """Публикует метрики текущего окна и сообщает об их готовности."""
         eps = 1e-7
-        precision = self.tp / (self.tp + self.fp + eps)
-        recall = self.tp / (self.tp + self.fn + eps)
+        counts = torch.stack((self.tp, self.fp, self.fn)).to(collective_device())
+        tp, fp, fn = global_sum(counts).cpu()
+        precision = tp / (tp + fp + eps)
+        recall = tp / (tp + fn + eps)
         f1 = 2 * precision * recall / (precision + recall + eps)
         self.context[f"{self.prefix}.precision"] = precision
         self.context[f"{self.prefix}.recall"] = recall

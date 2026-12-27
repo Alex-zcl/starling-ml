@@ -6,6 +6,18 @@ class Module:
 
     Класс намеренно почти пустой: новый модуль должен описывать только свою
     работу, а не наследовать сложный жизненный цикл большого Trainer-класса.
+
+    Например, счётчик расширения публикует local_errors. После локального
+    цикла, до чтения total_errors, на всех процессах вызовите sync_errors::
+
+        cfg["modules"]["sync_errors"] = {
+            "class": "starling_ml.distributed.Synchronize",
+            "params": dict(input="local_errors", output="total_errors", operation="sum"),
+        }
+        cfg["contracts"]["sync_errors"] = dict(reads=["local_errors"], creates=["total_errors"])
+        # В pipeline: {"call": "sync_errors"}
+
+    Внутри модуля можно вызвать global_sum из starling_ml.distributed напрямую.
     """
 
     def __init__(self, context):

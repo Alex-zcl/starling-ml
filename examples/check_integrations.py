@@ -109,11 +109,13 @@ def diffusion():
 class SyntheticVLM(Module):
     def __call__(self):
         # Два изображения и фиктивные токены с маркерами изображения. Без процессора и токенизатора.
+        labels = torch.tensor([[6, 7, 2], [9, 4, 2]])
+        self.context["batch.tokens"] = (labels != -100).sum()
         self.context["batch.hf"] = {
             "input_ids": torch.tensor([[0, 40, 40, 5, 2], [0, 40, 40, 7, 2]]),
             "attention_mask": torch.ones(2, 5, dtype=torch.long),
             "pixel_values": torch.rand(2, 3, 32, 32),
-            "labels": torch.tensor([[6, 7, 2], [9, 4, 2]]),
+            "labels": labels,
         }
 
 
@@ -152,7 +154,10 @@ def florence():
         for k in ("dataset", "move_input", "move_target", "loss"):
             del cfg["modules"][k], cfg["contracts"][k]
         cfg["modules"]["batch"] = {"class": "__main__.SyntheticVLM"}
-        cfg["contracts"]["batch"] = {"creates": ["batch.hf"]}
+        cfg["contracts"]["batch"] = {"creates": ["batch.hf", "batch.tokens"]}
+        # Florence возвращает среднее по размеченным токенам.
+        cfg["modules"]["optimizer"]["params"]["normalizer"] = "batch.tokens"
+        cfg["contracts"]["optimizer"]["reads"].append("batch.tokens")
         model(
             cfg,
             "starling_ml.integrations.transformers.HFAutoModel",

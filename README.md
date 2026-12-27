@@ -1,4 +1,4 @@
-# Starling ML 0.5.0
+# Starling ML 0.6.0
 
 [![CI](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/Alex-zcl/starling-ml/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/starling-ml.svg)](https://pypi.org/project/starling-ml/)
@@ -11,7 +11,7 @@
 
 ## Быстрый запуск
 
-Версия 0.5.0 в этой ветке требует Python 3.10+. Установите её из корня репозитория.
+Версия 0.6.0 в этой ветке требует Python 3.10+. Установите её из корня репозитория.
 
 ```bash
 python -m pip install -e .
@@ -62,14 +62,32 @@ starling-ml --config configs/standard/classification.yaml --steps 2
 Python-модуль называется `starling_ml`: имя `starling` уже занято другим
 проектом в PyPI, поэтому Starling ML не захватывает чужое пространство импортов.
 
-## Что изменилось в 0.5.0
+## Один конфиг для CPU и нескольких GPU
 
-- Выбирайте seed в одном месте, в `config["constants"]["seed"]`.
-- Для снимка после каждого логического шага задайте модулю Checkpoint сигнал `step_finalized`. Для снимка в конце оставьте `run_end`.
-- В готовом рецепте с валидацией `metrics.validation.loss` показывает итог по всей выборке. Значения `train.loss` и `validation.loss` относятся к последнему батчу.
-- Читать веса в форме столбца как `sample_weight` больше нельзя. Передавайте вектор `[B]` или скаляр.
+Для одного процесса достаточно `launch(cfg)`. По умолчанию `get_config` выбирает
+CPU. Список `devices` указывает индексы видимых GPU и меняет устройство модели
+и батчей в копии конфига. Исходный словарь остаётся доступен для следующего опыта.
 
-См. [переход с 0.4.0](MIGRATION.md), [порядок событий](STEP_LIFECYCLE.md) и [примеры от Titanic до Florence-2](examples/README.md).
+```python
+from starling_ml import get_config, launch
+
+if __name__ == "__main__":
+    cfg = get_config("classification", max_steps=2)
+    launch(cfg, devices=[0, 1])
+```
+
+| Как запустить | Что произойдёт |
+|---|---|
+| `launch(cfg, devices=[0])` | Обучение в текущем процессе на GPU 0 |
+| `launch(cfg, devices=[1, 3])` | Два дочерних процесса, по полной копии модели на GPU 1 и 3 |
+| `torchrun --standalone --nproc-per-node=2 examples/train_distributed.py` | `launch(cfg)` использует готовые процессы и выбирает GPU по `LOCAL_RANK` или CPU при отсутствии CUDA |
+
+Вызов в текущем процессе возвращает завершившийся `Engine`. При создании
+дочерних процессов родитель получает `None` после их завершения. Внутри
+`torchrun` длина явного списка должна совпадать с числом процессов.
+Вызовы `Engine(cfg).run()`, `distributed_session`, `distributed_config` и
+`run_experiments` по-прежнему доступны. Подробности и пример для собственного
+счётчика есть в [руководстве по переходу](MIGRATION.md).
 
 ## Конфигурация
 
@@ -204,6 +222,18 @@ Exact accumulation объединяет достаточные stats objective �
 microbatches до backward. Это требует больше памяти. Старое усреднение microbatch losses
 доступно как `accumulation_mode="micro_mean"`. Для внешнего scalar в exact режиме
 нужен явный normalizer или собственный Objective. Подробности — в `LOSS_WEIGHTING.md`.
+
+В DDP размер батча локальный. Для полных одинаковых микробатчей глобальный
+размер равен `batch_size × world_size × accumulation`. В обучении `BatchSource`
+строит общую перестановку по seed, отбрасывает хвост короче числа процессов и
+раздаёт индексы с шагом `world_size`. При `drop_last=True`
+также отбрасывается неполный локальный батч. Валидация сохраняет все индексы
+ровно по одному разу, включая последний неполный батч. Для уже разделённого
+датасета задайте `distributed=False`. При этом стандартная валидация допускает
+пустой локальный набор, если данные есть хотя бы у одного процесса. У внешнего
+`DataLoaderSource` за разбиение и отсутствие повторов отвечает его sampler.
+Общий seed задаёт инициализацию и порядок данных. После создания сетей процессы
+получают отдельные потоки случайных чисел для шумов, аугментаций и Dropout.
 
 [Двухпроцессный тест Gloo](examples/check_ddp.py) сравнивает loss и градиенты с единым батчем. [Пример DDP](examples/train_distributed.py) запускается через torchrun. Обе проверки прошли на CPU в GitHub Actions. Для запуска независимых экспериментов с разными конфигами есть [отдельный пример](examples/check_launcher.py).
 

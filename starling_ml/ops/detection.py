@@ -129,9 +129,15 @@ def detection_ap(predictions, targets, num_classes, iou_threshold=0.5, use_masks
         if not tp:
             result.append(0.0)
             continue
-        tp = torch.tensor(tp).cumsum(0)
+        # Один порог включает сразу все предсказания с одинаковым score.
+        # Порядок изображений после сбора с разных процессов не влияет на AP.
+        counts = torch.tensor([
+            n for n, (score, _, _) in enumerate(candidates, 1)
+            if n == len(candidates) or score != candidates[n][0]
+        ])
+        tp = torch.tensor(tp).cumsum(0)[counts - 1]
         recall = tp / total
-        precision = tp / torch.arange(1, len(tp) + 1)
+        precision = tp / counts
         precision = torch.flip(torch.cummax(torch.flip(precision, [0]), 0).values, [0])
         result.append(
             float(((recall - torch.cat([recall.new_zeros(1), recall[:-1]])) * precision).sum())

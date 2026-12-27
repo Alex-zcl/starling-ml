@@ -89,6 +89,7 @@ class ConfigExamples(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch("torch.distributed.is_initialized", return_value=True),
             patch("torch.distributed.get_rank", return_value=1),
+            patch("torch.distributed.get_world_size", return_value=2),
         ):
             cfg = get_experiment_config(
                 "classification",

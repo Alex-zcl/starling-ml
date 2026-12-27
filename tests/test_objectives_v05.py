@@ -5,7 +5,6 @@ import unittest
 import torch
 
 from starling_ml import Engine, analyze_config, get_config
-from starling_ml.distributed import distributed_config
 from starling_ml.modules.metrics.objective import ObjectiveMetric
 from starling_ml.modules.optimization import OptimizationManager
 from starling_ml.ops.detection import detection_ap, detection_objective
@@ -138,8 +137,6 @@ class AggregationTests(unittest.TestCase):
 
     def test_unsupported_combinations(self):
         cfg = get_config("gan")
-        with self.assertRaisesRegex(ValueError, "GAN"):
-            distributed_config(cfg)
         cfg["modules"]["optimizer"]["params"]["accumulation"] = 2
         self.assertFalse(analyze_config(cfg).ok)
         cfg = get_config("contrastive")

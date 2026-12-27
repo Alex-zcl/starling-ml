@@ -1,12 +1,14 @@
-Starling ML 0.5.0
-GitHub Actions, CPU DDP (2 processes)
-https://github.com/Alex-zcl/starling-ml/actions/runs/51965041181/job/160666728748
-Код 8a4057e6a112160df5c8a8cfb82f85b711058e30
+Starling ML 0.6.0 · develop/v0.6.0
+GitHub Actions · CPU DDP (2 processes)
+https://github.com/Alex-zcl/starling-ml/actions/runs/52107543432/job/161122725220
+Код 73a1c04dd00bed10007de8eb84d762f89a0abcca
 
-PASS  python examples/check_ddp.py
-Сверка loss и градиентов с единым батчем при разном числе валидных объектов у двух процессов.
-PASS  python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_distributed.py
-Стандартная классификация, три логических шага.
+PASS  check_ddp.py — локальные операции, две копии, loss и градиенты
+PASS  train_distributed.py — torchrun, launch, два обновления классификатора
+PASS  check_partition.py — индексы, повторная валидация, пустая часть, BatchNorm
+PASS  check_metrics.py — потери, градиенты, веса, метрики, детекция
+PASS  check_models.py — GAN, два выхода, накопление, AMP на CPU
+PASS  check_control.py — остановка, NaN/Inf, журналы, отдельные снимки и сбой процесса
+PASS  check_recipes.py — 15 стандартных конфигов, один и два процесса
 
-Локально Gloo не смог создать TCP-сокет (Operation not permitted).
-CUDA, NCCL и AMP на GPU не проверялись.
+CUDA/NCCL не запускались.

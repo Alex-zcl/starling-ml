@@ -34,10 +34,15 @@ def global_sum(value):
     if not dist.is_available() or not dist.is_initialized():
         return value
     if value.requires_grad:
-        from torch.distributed.nn.functional import all_reduce
+        try:
+            from torch.distributed.functional_collectives import all_reduce
+        except ImportError:
+            # В ранних PyTorch 2.x дифференцируемая сумма доступна в nn.functional.
+            from torch.distributed.nn.functional import all_reduce
 
-        return all_reduce(value, op=dist.ReduceOp.SUM)
-    result = value.clone()
+            return all_reduce(value, op=dist.ReduceOp.SUM, group=dist.group.WORLD)
+        return all_reduce(value.contiguous(), "sum", group=dist.group.WORLD)
+    result = value.contiguous().clone()
     dist.all_reduce(result)
     return result
 
@@ -83,6 +88,11 @@ class Objective:
 class MixedObjective:
     terms: tuple
     mode: str = "sum"
+
+    @property
+    def stats(self):
+        # Тот же порядок, что у value. Знаменатели слагаемых независимы.
+        return tuple(x for _, obj in self.terms for x in obj.stats)
 
     @property
     def external_scalar(self):

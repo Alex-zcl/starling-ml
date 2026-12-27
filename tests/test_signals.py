@@ -1,7 +1,7 @@
 """Проверяем порядок событий с обеих сторон отправителя и аварийные пути."""
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from starling_ml import Engine, Module, get_config, module_fragment, compose
 
@@ -15,6 +15,15 @@ class Listener(Module):
 
     def names(self):
         return [name for name, _ in self.events]
+
+
+class BoundaryStop(Module):
+    def setup(self, event, step):
+        self.event, self.step = event, step
+
+    def reaction(self, signal, source=None, **data):
+        if signal == self.event and data.get("step") == self.step:
+            self.signal("stop_requested")
 
 
 class Sender(Module):
@@ -33,6 +42,27 @@ def trace(name):
 
 
 class SignalTests(unittest.TestCase):
+    def test_stop_after_finalization_or_skip(self):
+        for event, step in (("step_finalized", 1), ("step_finalized", 2), ("step_skipped", None)):
+            stop = module_fragment("stop", __name__ + ".BoundaryStop", dict(event=event, step=step))
+            cfg = compose(get_config("segmentation_validation", max_steps=4), stop, trace("log"))
+            cfg["pipeline"][-1]["while"]["max_stalled"] = 2
+            engine = Engine(cfg).setup()
+            if event == "step_skipped":
+                engine.modules["optimizer"].fail_on_nonfinite = False
+                weight = next(engine.context.data["model.raw"].parameters())
+                weight.register_hook(lambda grad: grad * float("inf"))
+            # Имитируем группу только для контроллера. Настоящие два процесса — в check_control.
+            with (patch("starling_ml.modules.control.phase.dist") as phase_dist,
+                  patch("starling_ml.modules.control.run.dist") as run_dist):
+                phase_dist.is_initialized.return_value = run_dist.is_initialized.return_value = True
+                engine.run()
+            ctx = engine.context.data
+            self.assertEqual(ctx["run.step"], step or 0)
+            self.assertEqual(ctx["optim.main.step"], step or 0)
+            self.assertEqual(ctx["run.validation_index"], 2 if step else 1)
+            self.assertEqual(engine.modules["log"].names().count("step_finalized"), step or 0)
+
     def test_fifo_and_cleanup(self):
         cfg = compose(trace("a"), module_fragment("send", __name__ + ".Sender"), trace("b"))
         with Engine(cfg) as e:

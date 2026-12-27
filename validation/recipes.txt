@@ -1,16 +1,17 @@
-task yaml step changed finite loss resume_same_weights full/resumed_val_index
-segmentation True 2 True True 1.803841 True 0 0
-segmentation3d True 2 True True 1.695744 True 0 0
-multilabel True 2 True True 1.220285 True 0 0
-classification True 2 True True 1.121446 True 0 0
-regression True 2 True True 1.941250 True 0 0
-language_model True 2 True True 2.783277 True 0 0
-diffusion True 2 True True 0.919842 True 0 0
-contrastive True 2 True True 0.616639 True 0 0
-distillation True 2 True True 0.013432 True 0 0
-rl_bandit True 2 True True -0.010926 True 0 0
-weighted_segmentation True 2 True True 1.211823 True 0 0
-segmentation_validation True 2 True True 1.803841 True 2 3
-gan True 2 True True 0.733861 True 0 0
-detection True 2 True True 1.144761 True 0 0
-instance_segmentation True 2 True True 1.598442 True 0 0
+Starling ML 0.6.0 from starling_ml/__init__.py
+Python 3.12.16 PyTorch 2.16.0+cpu
+PASS segmentation 2 1.8038408756256104
+PASS segmentation3d 2 1.695744276046753
+PASS multilabel 2 1.2202849388122559
+PASS classification 2 1.1214464902877808
+PASS regression 2 1.9412503242492676
+PASS language_model 2 2.7832772731781006
+PASS diffusion 2 0.9198421239852905
+PASS contrastive 2 0.6166386008262634
+PASS distillation 2 0.013431817293167114
+PASS rl_bandit 2 -0.010925637558102608
+PASS weighted_segmentation 2 1.211822509765625
+PASS segmentation_validation 2 1.8038408756256104
+PASS gan 2 0.7338608503341675
+PASS detection 2 1.1447606086730957
+PASS instance_segmentation 2 1.5984418392181396

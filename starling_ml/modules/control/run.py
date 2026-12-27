@@ -1,5 +1,7 @@
 """Глобальный lifecycle запуска без знания train/validation/test."""
 
+import torch.distributed as dist
+
 from ...core.module import Module
 from ...core.validation import count
 
@@ -69,7 +71,10 @@ class RunManager(Module):
             if self.context[self.finish_requested_key]:
                 self.signal("run_finish_requested", step=self.context[self.step_key])
         elif signal == "step_completed":
-            if self.context[self.stop_key] or self.context[self.finish_requested_key]:
+            # Локальный stop_requested не отменяет уже выполненное общее обновление.
+            if self.context[self.stop_key] or (
+                self.context[self.finish_requested_key] and not dist.is_initialized()
+            ):
                 return
             step = self.context[self.step_key] + 1
             self.context[self.step_key] = step

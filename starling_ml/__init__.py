@@ -13,9 +13,10 @@ from .composition import (
     phase_module,
     recipe,
 )
+from .launcher import launch
 from .monitoring import monitoring_profile
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = [
     "AnalysisReport",
     "ConfigConflict",
@@ -28,6 +29,7 @@ __all__ = [
     "fragment",
     "get_config",
     "get_experiment_config",
+    "launch",
     "load_engine",
     "module_fragment",
     "monitoring_profile",

@@ -120,9 +120,26 @@ class TensorTransform(Module):
 
 
 class Seed(Module):
-    """Один seed устанавливается до setup factories; RNG сохраняется checkpoint."""
+    """Общая инициализация моделей, независимая случайность при обучении."""
 
     def setup(self, seed=42):
+        self.seed = seed
+        self.restored = False
+        self._seed(seed)
+
+    def ready(self):
+        import torch.distributed as dist
+
+        # Все фабрики уже созданы. У BatchSource свой генератор общей перестановки.
+        if not self.restored and dist.is_initialized() and dist.get_world_size() > 1:
+            self._seed((self.seed + 1 + dist.get_rank()) % 2**32)
+
+    def load_state_dict(self, state):
+        # LoadCheckpoint может восстановить RNG до нашего ready().
+        self.restored = True
+
+    @staticmethod
+    def _seed(seed):
         import random
 
         random.seed(seed)
@@ -138,8 +155,13 @@ class Seed(Module):
 class PrepareModel(Module):
     """Выходная ссылка гарантирует device placement до создания optimizer."""
 
-    def setup(self, model, output="model.instance", device="cpu"):
+    def setup(self, model, output="model.instance", device="cpu", save_weights=True):
+        self.save_weights = save_weights
         self.context[output] = model.to(device)
+
+    def state_dict(self):
+        # При DDP ссылка на размещённую модель указывает на объект исходной фабрики.
+        return super().state_dict() if self.save_weights else {}
 
 
 class AddNoise(Module):

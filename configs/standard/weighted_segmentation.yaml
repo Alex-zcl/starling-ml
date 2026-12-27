@@ -293,6 +293,10 @@ pipeline:
     - call: mix
     - call: optimizer
     - when:
+        condition: $ctx:optim.main.skipped
+        body:
+        - signal: step_skipped
+    - when:
         condition: $ctx:optim.main.did_step
         body:
         - signal: step_completed

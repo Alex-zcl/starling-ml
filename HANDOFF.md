@@ -1,6 +1,6 @@
-# Передача проекта Starling ML 0.5.0
+# Передача проекта Starling ML 0.6.0
 
-Рабочая ветка `develop/v0.5.0` ответвлена от `main` на `eb8ff71`. Пакет называется `starling-ml`, импортируется как `starling_ml`. Версия в ветке подготовлена для проверки.
+Рабочая ветка `develop/v0.6.0` ответвлена от `main` на `af73506f`. Пакет называется `starling-ml`, импортируется как `starling_ml`. Версия в ветке подготовлена для проверки.
 
 ## Быстрый старт разработчика
 
@@ -11,10 +11,12 @@ python run_demo.py
 python -m starling_ml --recipe segmentation_validation --steps 2
 python examples/check_launcher.py
 python examples/check_ddp.py
+python examples/check_control.py
+python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
 python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_distributed.py
 ```
 
-Команды запускаются из корня проекта. Для двух последних нужны сетевые сокеты на локальной машине. Сборка выполняется через `python -m build`. Проверяйте установленный wheel из другого каталога, чтобы случайно не импортировать рабочую копию.
+Команды запускаются из корня проекта. Проверкам Gloo и torchrun нужны локальные сетевые сокеты. В CI они выполняются на двух CPU-процессах. Сборка выполняется через `python -m build`. Проверяйте установленный wheel из другого каталога, чтобы случайно не импортировать рабочую копию.
 
 ## Где менять поведение
 

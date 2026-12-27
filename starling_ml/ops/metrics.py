@@ -4,7 +4,7 @@ import torch
 from .tensors import class_indices
 
 
-def multilabel_stats(logits, target, threshold=0.5, valid_mask=None, ignore_index=-100):
+def multilabel_stats(logits, target, threshold=0.5, valid_mask=None, ignore_index=-100, *, per_image=False):
     """Считает TP/FP/FN/TN по классам для независимых sigmoid-каналов."""
     if logits.shape != target.shape:
         raise ValueError("Для multilabel формы логитов и меток должны совпадать")
@@ -15,7 +15,11 @@ def multilabel_stats(logits, target, threshold=0.5, valid_mask=None, ignore_inde
     if target.ndim == 1:
         prediction, target, valid = prediction[:, None], target[:, None], valid[:, None]
     target = target.bool()
-    dims = tuple(i for i in range(target.ndim) if i != 1)
+    if per_image and target.ndim == 2:
+        prediction, target, valid = (x.unsqueeze(-1) for x in (prediction, target, valid))
+    dims = tuple(range(2, target.ndim))
+    if not per_image:
+        dims = (0, *dims)
 
     tp = ((prediction & target) & valid).sum(dims).float()
     fp = ((prediction & ~target) & valid).sum(dims).float()
@@ -24,7 +28,7 @@ def multilabel_stats(logits, target, threshold=0.5, valid_mask=None, ignore_inde
     return tp, fp, fn, tn
 
 
-def multiclass_stats(logits, target, num_classes, valid_mask=None, ignore_index=-100):
+def multiclass_stats(logits, target, num_classes, valid_mask=None, ignore_index=-100, *, per_image=False):
     """Строит confusion matrix и переводит её в one-vs-rest статистики."""
     prediction = logits.argmax(dim=1).reshape(-1)
     if target.ndim == logits.ndim:
@@ -35,18 +39,27 @@ def multiclass_stats(logits, target, num_classes, valid_mask=None, ignore_index=
     target = safe[valid]
     prediction = prediction[valid.reshape(-1)]
 
+    # Сдвиг индексов даёт отдельную матрицу для каждого изображения за один bincount.
+    offset = 0
+    groups = 1
+    if per_image:
+        groups = logits.shape[0]
+        ids = torch.arange(groups, device=logits.device).view(groups, *([1] * (valid.ndim - 1)))
+        offset = ids.expand_as(valid)[valid] * num_classes**2
     confusion = (
         torch.bincount(
-            target * num_classes + prediction,
-            minlength=num_classes * num_classes,
+            offset + target * num_classes + prediction,
+            minlength=groups * num_classes**2,
         )
-        .reshape(num_classes, num_classes)
+        .reshape(groups, num_classes, num_classes)
         .float()
     )
-    tp = confusion.diag()
-    fp = confusion.sum(0) - tp
-    fn = confusion.sum(1) - tp
-    tn = confusion.sum() - tp - fp - fn
+    if not per_image:
+        confusion = confusion[0]
+    tp = confusion.diagonal(dim1=-2, dim2=-1)
+    fp = confusion.sum(-2) - tp
+    fn = confusion.sum(-1) - tp
+    tn = confusion.sum((-2, -1)).unsqueeze(-1) - tp - fp - fn
     return tp, fp, fn, tn
 
 
