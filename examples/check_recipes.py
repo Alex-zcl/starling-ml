@@ -64,6 +64,24 @@ def run(task, device):
     return {key: value.cpu() for key, value in result.items()}
 
 
+def check_randomness(device):
+    # Без подмены шума разные процессы должны получать независимые пары (t, ε).
+    def draw():
+        cfg = distributed_config(get_config("diffusion", seed=91), device)
+        with Engine(cfg) as engine:
+            engine.setup()
+            for name in ("batch", "move_input", "noise"):
+                engine.modules[name]()
+            ctx = engine.context.data
+            return ctx["batch.timesteps"], ctx["batch.noise_target"]
+
+    first = draw()
+    torch.testing.assert_close(first, draw(), rtol=0, atol=0)
+    for value in first:
+        left, right = gather(value)
+        assert not torch.equal(left, right)
+
+
 def check_negatives(device):
     # У локального InfoNCE четыре кандидата, при global_negatives — все восемь.
     first = torch.arange(32, dtype=torch.float64, device=device).reshape(8, 4) + 1
@@ -94,3 +112,4 @@ if __name__ == "__main__":
                     torch.testing.assert_close(actual, reference[task], rtol=3e-4, atol=2e-5)
                 print("PASS: distributed", task)
             check_negatives(device)
+            check_randomness(device)
