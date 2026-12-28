@@ -8,6 +8,8 @@ from ...ops.tensors import scalar
 class ConsoleLogger(Module):
     """Печатает выбранные scalar keys на заданных событиях."""
 
+    checkpoint_scope = "none"
+
     def setup(
         self,
         scalars=None,

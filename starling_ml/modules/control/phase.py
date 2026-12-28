@@ -10,6 +10,9 @@ from ...core.validation import count
 class PhaseManager(Module):
     """Управляет train/validation-переходами, не считая optimizer steps."""
 
+    # Счётчики согласованы на общей границе шага.
+    checkpoint_scope = "shared"
+
     def setup(
         self,
         validate_every=0,
@@ -224,6 +227,9 @@ class PhaseManager(Module):
         self._set_phase("finished")
         self._finalize_step()
         self.signal("phases_completed", step=self.context[self.run_step_key])
+
+    def checkpoint_ready(self):
+        return not self.pending_step and not self.context[self.due_key]
 
     def state_dict(self):
         keys = (

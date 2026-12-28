@@ -20,6 +20,9 @@ class Module:
     Внутри модуля можно вызвать global_sum из starling_ml.distributed напрямую.
     """
 
+    # Даже у одинаковых сетей буферы и накопители могут различаться между процессами.
+    checkpoint_scope = "local"
+
     def __init__(self, context):
         self.context = context
         self.name = None
@@ -50,6 +53,10 @@ class Module:
 
     def close(self):
         """Освобождает ресурсы; реализация должна быть идемпотентной."""
+
+    def checkpoint_ready(self):
+        """Можно ли сохранить модуль без промежуточного графа?"""
+        return True
 
     def state_dict(self):
         """Stateful-модуль явно описывает своё состояние вместо pickle всего объекта."""

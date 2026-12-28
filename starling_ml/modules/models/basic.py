@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from ...core.module import Module
+from ...modules.processing.runtime import load_weights
 
 
 class TinySegmenter(Module):
@@ -16,6 +17,7 @@ class TinySegmenter(Module):
         hidden=12,
         seed=42,
         output="model.instance",
+        pretrained=None,
     ):
         torch.manual_seed(int(seed))
         model = nn.Sequential(
@@ -25,7 +27,7 @@ class TinySegmenter(Module):
             nn.ReLU(),
             nn.Conv2d(hidden, classes, 1),
         )
-        self.context[output] = model
+        self.context[output] = load_weights(self, model, pretrained)
 
 
 # Старый import path остаётся рабочим, но новая реализация живёт в integrations.

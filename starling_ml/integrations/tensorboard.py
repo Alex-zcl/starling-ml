@@ -1,5 +1,6 @@
 """Опциональная запись Context-значений в TensorBoard."""
 
+from ..checkpoint.rng import preserve_rng
 from ..core.module import Module
 from ..distributed import is_main_process
 from ..ops.tensors import scalar
@@ -8,6 +9,9 @@ from ..ops.tensors import scalar
 class TensorBoardLogger(Module):
     """Записывает scalars/images по событиям через SummaryWriter."""
 
+    checkpoint_scope = "none"
+
+    @preserve_rng()
     def setup(
         self,
         log_dir,
@@ -43,6 +47,7 @@ class TensorBoardLogger(Module):
         if signal == "run_end":
             self.close()
 
+    @preserve_rng()
     def close(self):
         # Закрываем и при исключении в pipeline, когда run_end не наступил.
         resource = getattr(self, "writer", None)
@@ -51,6 +56,7 @@ class TensorBoardLogger(Module):
             self.enabled = False
             resource.close()
 
+    @preserve_rng()
     def _write(self, phase=None):
         """Логирует только значения, которые уже появились в Context."""
         step = int(self.context.get(self.step_key, 0))

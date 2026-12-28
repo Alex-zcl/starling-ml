@@ -51,11 +51,15 @@ class Engine:
         self.modules = {}
         self._events = deque()
         self._after = deque()
+        self._settled = deque()
+        self.source_config = self.config
         self._dispatching = False
         self._opened = []
+        self._ready_callbacks = []
         self._closed = False
         self._is_setup = False
         self._build_modules()
+        self.resuming = any(getattr(m, "restores_state", False) for m in self.modules.values())
 
     def __enter__(self):
         if self._closed:
@@ -76,9 +80,13 @@ class Engine:
                 params = self._resolve(self.module_config[name].get("params", {}))
                 module = self.modules[name]
                 self._opened.append(module)
+                module.resuming = self.resuming
                 module.setup(**params)
             for module in self.modules.values():
                 module.ready()
+            # Состояние загружается после инициализации всех генераторов и ресурсов.
+            for callback in self._ready_callbacks:
+                callback()
         except BaseException as error:
             self._close(error)
             raise
@@ -96,14 +104,40 @@ class Engine:
 
     def state_dict(self):
         """Состояние принадлежит модулям: ядро не знает optimizer или scheduler."""
-        return {name: module.state_dict() for name, module in self.modules.items()}
+        # Даже вызов state_dict у внешнего журнала может обратиться к SDK.
+        return {
+            name: {} if getattr(module, "checkpoint_scope", "local") == "none" else module.state_dict()
+            for name, module in self.modules.items()
+        }
+
+    def _checkpoint_ready(self):
+        # Любой владелец незавершённого состояния может отложить общий снимок.
+        return all(module.checkpoint_ready() for module in self.modules.values())
+
+    def checkpoint_scopes(self, state=None):
+        """Области описывают хранение. Синхронизацией по-прежнему управляет модуль."""
+        scopes = {}
+        for name, module in self.modules.items():
+            scope = getattr(module, "checkpoint_scope", "local")
+            if isinstance(scope, dict):
+                if state is not None and not isinstance(state[name], dict):
+                    raise TypeError(f"{name}: для checkpoint_scope по ключам нужен словарь")
+                values = scope.values()
+            else:
+                values = [scope]
+            for value in values:
+                if value not in ("shared", "local", "none"):
+                    raise ValueError(f"{name}: неизвестный checkpoint_scope {value!r}")
+            scopes[name] = scope
+        return scopes
 
     def load_state_dict(self, state, strict=True):
         """Восстанавливает модули после setup, сохраняя явные границы владения."""
-        if strict and set(state) != set(self.modules):
+        ignored = {n for n, scope in self.checkpoint_scopes().items() if scope == "none"}
+        if strict and set(state) - ignored != set(self.modules) - ignored:
             raise ValueError("Checkpoint module names differ from configuration")
         for name, value in state.items():
-            if name in self.modules:
+            if name in self.modules and name not in ignored:
                 self.modules[name].load_state_dict(value)
 
     def close(self):
@@ -145,6 +179,9 @@ class Engine:
                     # Например, принимаем решение об остановке после всех метрик.
                     callback = self._after.popleft()
                     callback()
+                elif self._settled:
+                    # Наблюдатели видят итог всех зависимых событий и отложенных решений.
+                    self._settled.popleft()()
                 else:
                     return
             raise RuntimeError(f"Слишком длинная цепочка сигналов: {list(recent)}")
@@ -152,6 +189,7 @@ class Engine:
             self._dispatching = False
             self._events.clear()
             self._after.clear()
+            self._settled.clear()
 
     def _build_modules(self):
         """Создаёт лёгкие Python-обёртки до тяжёлого setup."""
@@ -161,6 +199,12 @@ class Engine:
             module.name = name
             module._emit = self.signal
             module._after_signals = self._after.append
+            module._params = cfg.get("params", {})
+            module._after_ready = self._ready_callbacks.append
+            module._after_settled = self._settled.append
+            module._source_config = lambda: self.source_config
+            module._checkpoint_ready = self._checkpoint_ready
+            module._scopes = self.checkpoint_scopes
             module._snapshot = self.state_dict
             module._restore = self.load_state_dict
             self.modules[name] = module

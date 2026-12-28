@@ -61,6 +61,17 @@ def experiment(path, steps=4, signal="step_finalized"):
 
 
 class ResumeTests(unittest.TestCase):
+    def test_legacy_list_state(self):
+        # У модуля 0.6 нет информации об областях и нет словаря верхнего уровня.
+        with Engine(experiment("unused")) as engine:
+            engine.setup()
+            history = engine.modules["history"]
+            history.history.append((3, "dice", 0.75))
+            state = engine.state_dict()
+            history.history.clear()
+            engine.load_state_dict(state)
+            self.assertEqual(history.history, [(3, "dice", 0.75)])
+
     def test_every_boundary_matches_full_run(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -79,12 +90,11 @@ class ResumeTests(unittest.TestCase):
                             e.modules[name].state_dict(), full.modules[name].state_dict()
                         )
                     for name in ("model", "optimizer", "batch"):
-                        torch.testing.assert_close(
-                            e.modules[name].state_dict(),
-                            full.modules[name].state_dict(),
-                            rtol=0,
-                            atol=0,
-                        )
+                        actual = e.modules[name].state_dict()
+                        expected = full.modules[name].state_dict()
+                        if name == "batch":
+                            self.assertEqual(actual.pop("dataset_id"), expected.pop("dataset_id"))
+                        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
                     self.assertEqual(e.context.data["run.validation_index"], 3)
 
     def test_extend_completed_run(self):
@@ -130,3 +140,35 @@ class BatchTests(unittest.TestCase):
             resize()
             self.assertEqual(view["y"].shape, (2, *size))
             self.assertEqual(view["y"].dtype, torch.long)
+
+
+class ScopeTests(unittest.TestCase):
+    def test_scopes_and_owner(self):
+        with Engine(experiment("unused")) as engine:
+            engine.setup()
+            state = engine.state_dict()
+            self.assertTrue(state["model"])
+            self.assertFalse(state["device"])
+            self.assertEqual(engine.checkpoint_scopes(state)["history"], "local")
+            engine.modules["model"].checkpoint_scope = {"model.raw": "shared"}
+            self.assertEqual(engine.checkpoint_scopes(state)["model"]["model.raw"], "shared")
+            engine.modules["history"].checkpoint_scope = {}
+            with self.assertRaisesRegex(TypeError, "history"):
+                engine.checkpoint_scopes(state)
+            engine.modules["history"].checkpoint_scope = "global"
+            with self.assertRaisesRegex(ValueError, "global"):
+                engine.checkpoint_scopes(state)
+
+    def test_detection_windows_are_local(self):
+        from starling_ml.modules.metrics.detection import SegmentationDetectionMetrics
+
+        for rank in range(2):
+            metric = SegmentationDetectionMetrics({})
+            metric.setup(1, [1])
+            metric.tp += rank + 1
+            metric.fp += 3
+            metric.fn += 2
+            state = metric.state_dict()
+            metric.reset()
+            metric.load_state_dict(state)
+            self.assertEqual([metric.tp.item(), metric.fp.item(), metric.fn.item()], [rank+1, 3, 2])

@@ -1,6 +1,6 @@
-# Передача проекта Starling ML 0.6.0
+# Передача проекта Starling ML 0.7.0
 
-Рабочая ветка `develop/v0.6.0` ответвлена от `main` на `af73506f`. Пакет называется `starling-ml`, импортируется как `starling_ml`. Версия в ветке подготовлена для проверки.
+Рабочая ветка `develop/v0.7.0` ответвлена от `main` на `fa2b1f3`. Пакет называется `starling-ml`, импортируется как `starling_ml`. Версия в ветке подготовлена для проверки.
 
 ## Быстрый старт разработчика
 
@@ -12,6 +12,8 @@ python -m starling_ml --recipe segmentation_validation --steps 2
 python examples/check_launcher.py
 python examples/check_ddp.py
 python examples/check_control.py
+python examples/check_resume.py
+python examples/check_resume.py --world 2
 python -m torch.distributed.run --standalone --nproc-per-node=2 examples/check_recipes.py
 python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_distributed.py
 ```
@@ -26,7 +28,7 @@ python -m torch.distributed.run --standalone --nproc-per-node=2 examples/train_d
 | События и выполнение | starling_ml/core/engine.py, starling_ml/modules/control/run.py, starling_ml/modules/control/phase.py |
 | Стандартные конфиги | starling_ml/configs.py, starling_ml/recipes.py, configs/standard |
 | Формулы и нормировка | starling_ml/ops, starling_ml/modules/losses, starling_ml/modules/metrics/objective.py |
-| Состояние | starling_ml/checkpoint.py, starling_ml/modules/monitoring/checkpoint.py |
+| Состояние | starling_ml/checkpoint/, starling_ml/modules/monitoring/checkpoint.py, starling_ml/modules/saving/model.py |
 | Несколько процессов | starling_ml/distributed.py, starling_ml/launcher.py |
 
 Обновляя рецепты, синхронизируйте YAML и примеры. Их совпадение проверяет tests/test_examples.py. Проверки CI запускаются для main, веток develop и pull requests. Публикация релиза в GitHub запускает отдельный процесс отправки в PyPI. Для проверки ветки релиз не требуется.

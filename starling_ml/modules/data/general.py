@@ -22,8 +22,10 @@ class BatchSource(Module):
         distributed=False,
         collate_fn=None,
         pre_sharded=False,
+        dataset_id=None,
     ):
         self.dataset, self.outputs = dataset, outputs
+        self.dataset_id = dataset_id if dataset_id is not None else getattr(dataset, "dataset_id", None)
         if isinstance(collate_fn, str):
             import importlib
 
@@ -103,6 +105,7 @@ class BatchSource(Module):
             epoch=self.epoch,
             rng=self.generator.get_state(),
             dataset_length=len(self.dataset),
+            dataset_id=self.dataset_id,
             rank=self.rank,
             world=self.world,
             distributed=self.distributed,
@@ -127,6 +130,12 @@ class BatchSource(Module):
         )
 
     def load_state_dict(self, state):
+        if "dataset_id" in state and state["dataset_id"] != self.dataset_id:
+            raise ValueError(f"dataset_id: {state['dataset_id']!r} → {self.dataset_id!r}. Верните исходные данные")
+        if state.get("dataset_id") is None:
+            import warnings
+
+            warnings.warn("Без dataset_id проверяются лишь длина и параметры разбиения данных")
         if self._legacy_validation(state):
             order = state["order"][self.rank :: self.world]
             state = dict(state, rank=self.rank, world=self.world, order=order,
@@ -164,6 +173,8 @@ class SyntheticDataset:
     ):
         if split not in {"train", "validation"}:
             raise ValueError("split must be train or validation")
+        self.dataset_id = (task, size, classes, seed, features, tuple(spatial),
+                           sequence_length, vocabulary, split)
         g = torch.Generator().manual_seed(seed + int(split == "validation"))
         self.records = []
         for i in range(size):
@@ -203,6 +214,7 @@ class DetectionDataset:
     """Разное число объектов, включая пустые изображения, проверяет ragged collate."""
 
     def __init__(self, size=12, seed=42, masks=False):
+        self.dataset_id = ("detection", size, seed, masks)
         generator = torch.Generator().manual_seed(seed)
         self.records = []
         for i in range(size):

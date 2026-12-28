@@ -1,6 +1,7 @@
 """Тонкие adapters для MONAI networks, transforms и inferers."""
 
 from ..core.module import Module
+from ..modules.processing.runtime import load_weights
 
 
 def _monai():
@@ -15,9 +16,9 @@ def _monai():
 class MonaiNetwork(Module):
     """Создаёт сеть из monai.networks.nets по имени класса."""
 
-    def setup(self, network_class, output="model.instance", **kwargs):
+    def setup(self, network_class, output="model.instance", weights_path=None, **kwargs):
         network_type = getattr(_monai().networks.nets, network_class)
-        self.context[output] = network_type(**kwargs)
+        self.context[output] = load_weights(self, network_type(**kwargs), weights_path)
 
 
 class MonaiCompose(Module):

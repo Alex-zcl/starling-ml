@@ -85,3 +85,12 @@ class SegmentationDetectionMetrics(Module):
         self.context[f"{self.prefix}.f1"] = f1
         self.reset()
         self.signal("metrics_ready", phase=self.phase, prefix=self.prefix)
+
+    def state_dict(self):
+        # Окно может охватывать несколько шагов. Суммируем только при публикации.
+        return {key: getattr(self, key).clone() for key in ("tp", "fp", "fn")}
+
+    def load_state_dict(self, state):
+        if state:  # В 0.6 счётчики отсутствовали.
+            for key in ("tp", "fp", "fn"):
+                getattr(self, key).copy_(state[key])

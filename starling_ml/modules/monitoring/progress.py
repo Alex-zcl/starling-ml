@@ -8,6 +8,8 @@ from ...ops.tensors import scalar
 class TqdmReporter(Module):
     """Показывает train и validation progress через lifecycle-сигналы."""
 
+    checkpoint_scope = "none"
+
     def __init__(self, context):
         # Engine.close может быть вызван после ошибки более раннего setup-модуля.
         # Поэтому cleanup-состояние существует ещё до setup TqdmReporter.

@@ -175,6 +175,28 @@ def check_resume(directory, rank):
         torch.testing.assert_close(resumed[key], reference[key], rtol=0, atol=0)
 
 
+class Request(Module):
+    def reaction(self, signal, source=None, **payload):
+        if signal == "step_finalized" and payload["step"] == 2 and dist.get_rank() == 1:
+            self.signal("checkpoint_requested")
+
+
+def check_request(directory):
+    root = Path(directory) / "checkpoints"
+    cfg = compose(
+        get_config("segmentation_validation", max_steps=4),
+        module_fragment("request", "__main__.Request"),
+        module_fragment("recovery", "starling_ml.modules.monitoring.checkpoint.CheckpointManager",
+                        dict(directory=str(root), save_on_exit=False), {"reads": ["run.step"]}),
+    )
+    cfg["modules"]["validation_dataset"]["params"]["kwargs"]["size"] = 1
+    full = launch(cfg)
+    resumed = launch(resume=root / "last.json")
+    torch.testing.assert_close(full.modules["model"].state_dict(),
+                               resumed.modules["model"].state_dict(), rtol=0, atol=0)
+    assert resumed.context.data["run.validation_index"] == 3
+
+
 def run_workers(directory):
     for mode in ("normal", "failure"):
         result = subprocess.run(
@@ -206,3 +228,4 @@ if __name__ == "__main__":
             check_logging(sys.argv[2])
             if dist.is_initialized():
                 check_resume(sys.argv[2], rank)
+                check_request(sys.argv[2])

@@ -239,6 +239,9 @@ class OptimizationManager(Module):
                 "Incomplete accumulation window. Send flush_optimization before run_end"
             )
 
+    def checkpoint_ready(self):
+        return self.pending_count == 0
+
     def state_dict(self):
         if self.pending_count:
             raise RuntimeError(

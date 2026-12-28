@@ -1,6 +1,7 @@
 """Тонкая интеграция segmentation_models_pytorch."""
 
 from ..core.module import Module
+from ..modules.processing.runtime import load_weights
 
 
 class SMPModel(Module):
@@ -14,6 +15,7 @@ class SMPModel(Module):
         classes,
         encoder_weights=None,
         output="model.instance",
+        pretrained=None,
         **kwargs,
     ):
         try:
@@ -29,4 +31,4 @@ class SMPModel(Module):
             classes=classes,
             **kwargs,
         )
-        self.context[output] = model
+        self.context[output] = load_weights(self, model, pretrained)

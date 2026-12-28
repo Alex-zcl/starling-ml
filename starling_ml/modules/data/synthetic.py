@@ -44,6 +44,13 @@ class SyntheticSegmentationBatch(Module):
         self.output_mask = output_mask
         self.object_probability = float(object_probability)
 
+    def state_dict(self):
+        return {"generator": self.generator.get_state()}
+
+    def load_state_dict(self, state):
+        if "generator" in state:
+            self.generator.set_state(state["generator"])
+
     def __call__(self):
         size = self.image_size
         masks = torch.zeros(self.batch_size, self.classes, size, size)
